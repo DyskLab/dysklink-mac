@@ -336,13 +336,16 @@ final class ChargeControl {
     /// What a paired phone shows, or nil when charge control can't run here.
     var phoneState: MacCharge? {
         guard available, installed else { return nil }
-        return MacCharge(limit: settings.limit, status: reason.label, topUp: topUp, limiting: settings.limiter)
+        let status = topUpBlockedAt.map { "Top Up stops at \($0)%: turn off Charge Limit in the Mac's Battery settings" } ?? reason.label
+        return MacCharge(limit: settings.limit, status: status, topUp: topUp, limiting: settings.limiter)
     }
     var calibration: CalibrationPhase { didSet { save() } }
     /// Charges to 100% once, ignoring the limit and discharge, then turns itself off.
     var topUp = UserDefaults.standard.bool(forKey: "charge.topUp") {
         didSet {
             if !previewing { UserDefaults.standard.set(topUp, forKey: "charge.topUp") }
+            // macOS's own Charge Limit stops a top-up short of 100%, so read it fresh to say so right away.
+            if topUp, !oldValue { refreshNativeLimit(force: true) }
             tick()
             if topUp != oldValue { onChange?() }
         }
@@ -423,6 +426,10 @@ final class ChargeControl {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { ChargeControl.shared.beforeSleep() }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            // Back from System Settings: the Charge Limit may have changed.
+            MainActor.assumeIsolated { ChargeControl.shared.refreshNativeLimit(force: true) }
         }
         center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -673,8 +680,15 @@ final class ChargeControl {
         return "macOS's Charge Limit only goes down to 80%, so below that DyskLink switches the charger off at the limit and the Mac runs on battery. Turn off Sailing Mode to stay within 1% of \(settings.limit)%."
     }
 
+    /// The level macOS's own Charge Limit stops a running top-up at, or nil when nothing stands in its way.
+    var topUpBlockedAt: Int? {
+        guard topUp, let native = nativeLimit, native < 100 else { return nil }
+        return native
+    }
+
     var nativeLimitNote: String? {
         guard let native = nativeLimit, native < 100 else { return nil }
+        if topUp { return "Top Up stops at \(native)% while the Charge Limit in System Settings is on. Turn it off there to charge to 100%." }
         if calibration != .off { return "Calibration needs the Charge Limit in System Settings at 100%. It's at \(native)% now." }
         if settings.limiter, settings.limit > native { return "System Settings stops charging at \(native)% first. Raise it there or lower the limit here." }
         return nil

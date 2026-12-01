@@ -80,6 +80,17 @@ struct BatteryDashboard: View {
                 .disabled(!control.installed)
                 .help("Charge to 100% once, for a long day away from a charger. The limit comes back after.")
             }
+            if let native = control.topUpBlockedAt {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("macOS's Charge Limit stops charging at \(native)%. Turn it off in Battery settings to top up to 100%.")
+                        .font(.system(size: compact ? 11 : 12)).foregroundStyle(Theme.amberText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Open") { NSWorkspace.shared.open(PowerSettings.batterySettings) }
+                        .font(.system(size: compact ? 11 : 12, weight: .medium))
+                        .help("Battery settings › Charging: Charge Limit")
+                }
+            }
             BatteryBar(percent: battery.percent, limit: limit, sailTo: limit.map { $0 - control.settings.gap },
                        charging: battery.isCharging, onBattery: onBattery, live: power.isLive, compact: compact)
         }
@@ -118,6 +129,8 @@ struct BatteryDashboard: View {
         case .heat:
             return "Charging is paused because the battery is \(LocalFormat.celsius(control.temperature ?? 0)). "
                 + "It goes on below \(LocalFormat.decimal(control.settings.heatLimit - ChargePolicy.coolDown, digits: 0)) °C."
+        case .topUp where control.topUpBlockedAt != nil:
+            return "Top Up is on, but macOS's own Charge Limit stops charging at \(control.topUpBlockedAt ?? 80)%. Turn it off in System Settings › Battery and charging goes on to 100%."
         case .topUp:
             return "Topping up to 100% once. Your \(limit.map { "\($0)% " } ?? "")limit comes back after that."
         case .held:
