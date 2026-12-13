@@ -112,7 +112,7 @@ Fixed vector (Mac and Kotlin tests check both produce exactly these bytes): `fil
 | `file.done` | `file`: `id`, `sha256` | Paired only |
 | `file.cancel` | `file`: `id` | Paired only |
 | `file.result` | `file`: `id`, `ok`, `error` | Paired only |
-| `features` | `features`: list of active features (`notifications`, `sms`, `calls`, `contacts`, `files`, `screen`, `control`) | Phone to Mac, paired only |
+| `features` | `features`: list of active features (`notifications`, `sms`, `calls`, `contacts`, `files`, `files-edit`, `screen`, `control`) | Phone to Mac, paired only |
 | `notification.posted` | `notification`: `key`, `app`, `title`, `text`, `time`, `silent` | Phone to Mac, `notifications` feature |
 | `notification.removed` | `key` | Phone to Mac, `notifications` feature |
 | `notification.dismiss` | `key` | Mac to phone, `notifications` feature |
@@ -231,7 +231,22 @@ No message can change these choices from the Mac. Long lists are split into seve
 `more: true` means another page follows.
 
 `fs.*` can't leave internal storage: paths are canonicalized first, so `..` and symlinks pointing outside are
-refused. No message can change or delete files.
+refused.
+
+Browsing and downloading (`fs.list`, `fs.get`) can't change anything. Changing files is a separate switch on the
+phone, "Change files", which is off until the user turns it on and needs the Files switch too. The phone lists it
+in `features` as `files-edit`; a computer shows Rename and Delete only when it is there.
+
+| Type | Content | Direction |
+|---|---|---|
+| `fs.rename` | `path`, `newName` (a name only, no `/`, not `.` or `..`, at most 255 characters) | Computer to phone |
+| `fs.delete` | `path` | Computer to phone |
+| `fs.result` | `path` as asked, `ok`, `error` when `ok` is false, `newName` after a rename | Phone to computer |
+
+A rename stays in its folder and never replaces a file: if the name is taken, the phone refuses. A delete only
+removes one file or one empty folder, and refuses the storage root, so nothing is deleted in bulk. Both are refused
+with `ok: false` when `files-edit` is off, and a Windows or Linux PC needs the same `pc-files` cap as for browsing.
+Deleting can't be undone on the phone, so a computer asks the user to confirm every delete.
 
 ## Commands
 The phone only sends IDs from the list created on the Mac. The Mac refuses unregistered IDs.
@@ -322,6 +337,53 @@ can't loop between two Macs.
 | `clipboard.history` | `clips`: up to 500 of `text` and `time` (ms since 1970), newest first, under about 800 KB | Mac to Mac, sent once after connecting when both share copies |
 
 Live copies use the normal `clipboard` message. Images aren't synced.
+
+## Authenticator (`totp-sync`, 1.7 and 2.0)
+
+Two-factor codes (TOTP, RFC 6238) kept on every paired device that turns on "Sync authenticator codes" (off by
+default). Phones, Macs, and PCs all list `totp-sync` in `hello.caps`; the messages go only between paired devices
+that both list it, over the same TLS link (phone to computer, and computer to computer while "Sync with other
+computers" is on). Phone to phone links don't carry them; two phones paired to the same computer get each other's
+accounts through it, because every device passes on what changed.
+
+| Type | Content | Condition |
+|---|---|---|
+| `totp.sync` | `totp`: `on`, `devices`, and `accounts` (see below) | Paired only, both list `totp-sync`. Sent after the paired `hello` or pairing, when the switch changes, and after every change (local, or from a merge that changed something) |
+
+- `on`: the sender's switch. `devices` is always sent: the removal records (below), so a removed device learns of it
+  even with its switch off.
+- `accounts` (every account, with tombstones) is sent only while the sender's switch is on, it isn't removed itself,
+  the receiver isn't removed in the sender's records, and the receiver last said `on` true. A device that receives
+  `on` true from a peer it hasn't sent accounts to on this connection answers with its own `totp.sync`.
+- An account: `id` (UUID), `issuer`, `name`, `secret` (Base32, upper case, no padding, 8 to 256 characters),
+  `algorithm` (`SHA1`, `SHA256`, or `SHA512`), `digits` (6 or 8), `period` (seconds, 15 to 300; 30 is usual),
+  `updated` (milliseconds since 1970), and `deleted`. A deleted account is a tombstone: `secret`, `issuer`, and `name`
+  are empty, and it is kept so the account doesn't come back from a device that was away. `issuer` and `name` are at
+  most 100 characters; at most 2000 records (with tombstones) are taken.
+- Merging accounts: per `id` the larger `updated` wins; on a tie a tombstone wins, then the larger of the two
+  records written as `issuer`, `name`, `secret`, `algorithm`, `digits`, `period` joined by newlines, compared as
+  UTF-8 bytes. A record that
+  breaks the rules above is skipped.
+- A device record: `id` (the device ID), `name`, `removed`, `updated`, and `by` (the device ID of who did it).
+  "Remove from authenticator sync" writes `removed` true and "Allow again" writes `removed` false, always by
+  another device: a record whose `by` is its own `id` is skipped, so a device can't take itself back. Per `id` the
+  larger `updated` wins (a tie keeps `removed` true).
+- A receiver ignores `totp.sync` from a peer its records list as removed. Otherwise it merges `devices`, then, if
+  both switches are on, `accounts`.
+- A device that finds itself removed (a record newer than the last one it acted on) deletes every account and
+  tombstone, turns its switch off, and says so ("Removed from authenticator sync by {by's name}"). While removed it
+  can't turn the switch on; another device has to allow it again.
+- Unpairing deletes nothing. Secrets are kept encrypted: Android Keystore, the macOS Keychain, Windows DPAPI and the
+  Linux Secret Service (through the OS keyring, which holds the key to an AES-256-GCM file), and never written to
+  logs. A copied code is marked so clipboard history and clipboard sync skip it.
+- Adding: `otpauth://totp/...` (scanned, pasted, or read from a QR picture), a Base32 secret, or Google
+  Authenticator's `otpauth-migration://offline?data=` export (protobuf: repeated `otp_parameters` field 1 with
+  `secret` 1, `name` 2, `issuer` 3, `algorithm` 4, `digits` 5, `type` 6; HOTP entries are skipped).
+- Backup file (`.dysklink-2fa`), the same on every platform: JSON `{"format": "dysklink-authenticator",
+  "version": 1, "kdf": "PBKDF2-SHA256", "iterations": 310000, "salt", "nonce", "data"}`, Base64 fields, where
+  `data` is AES-256-GCM (with the key from the password) of JSON `{"accounts": [...]}` with `issuer`, `name`,
+  `secret`, `algorithm`, `digits`, `period`. Importing adds accounts that aren't already there (same secret, issuer,
+  and name) with new IDs.
 
 ## DeviceInfo
 All fields are optional: `batteryPercent`, `isCharging`, `network`, `storageFreeBytes`, `storageTotalBytes`,
@@ -682,6 +744,12 @@ its gallery, and its SMS, as a Mac does. Each is opened by a cap in `hello.caps`
   matching cap, and pushes `sms.new` only to Macs and to PCs with `pc-sms`, so older desktop builds (`["bin1"]` or no
   `caps`) get exactly what they got before. Macs never list `pc-*` and are served as before, H.264 included; a Mac
   passes these messages whatever its caps say.
+- The Rust desktop app (2.0, being ported) lists only what it serves so far: `bin1`, `pc-sms`, `pc-contacts`, `pc-gallery`, `pc-files`, `pc-screen`,
+  `pc-camera`, `pc-gamekeys` (fingers 0 to 9 only to a phone that lists it too), `pc-screen-out` (on Windows and X11; refused on Wayland with the error below), `pc-sound-out` (WASAPI loopback through cpal on Windows; `parec` or `pw-record` on Linux, with an install hint when neither is there), `pc-commands`, `pc-scan`, `pc-terminal`, `pc-notch`, `totp-sync` (see Authenticator), `pc-shared-input` (and `pc-shared-input-source` on Windows and X11 while its switch is on, behaving as described in One mouse and keyboard), and `pc-deck`, `pc-keys`, and `pc-type`
+  (it takes `input` and `media` from a paired phone while "Phones can control this PC" is on, and sends
+  `info.inputTrusted` again when that or its way of posting input changes; on Wayland input goes through the Remote
+  Desktop portal once the user allows it). The
+  other caps come back as their features are ported, so the phone never offers a PC feature the PC can't show.
 - The phone lists the same caps, meaning it serves them to PCs. The desktop app shows "Update DyskLink on the
   phone" for a phone that doesn't list one. A phone that doesn't know PCs may still answer `gallery.*` and `sms.*`
   (it never checked), and may send H.264 for the screen: the PC refuses video without `format: "jpeg"` (see below),
@@ -701,6 +769,7 @@ The desktop app also lists caps for what it serves, which phones don't list (the
 | `pc-sound-out` | answers `audio.listen` with its own sound, as a Mac does (see Sound sharing) | shows Hear the PC |
 | `pc-commands` | sends `commands.list` and answers `command.run` with `command.result` | shows PC commands; drops `commands.list` and `command.result` from a PC without it |
 | `pc-terminal` | answers the `terminal.*` messages, as a Mac does (see Terminal) | shows Terminal; drops `terminal.opened`, `terminal.output`, `terminal.closed` from a PC without it |
+| `totp-sync` | listed by phones, Macs, and PCs; keeps the authenticator's accounts in step with `totp.sync` (see Authenticator) | shows the Authenticator page's sync list; drops `totp.sync` from a device without it |
 | `pc-shared-input` | takes a Mac's `remote.*` (see One mouse and keyboard), as the target | - |
 | `pc-shared-input-source` | sends its own mouse and keyboard to a Mac as `remote.enter`/`remote.input`; only on Windows and X11; a Mac takes these from a PC only with it | - |
 | `pc-screen-out` | answers `macscreen.start` with its own screen as JPEG frames (see This PC's screen on a phone) | shows PC screen; drops `macscreen.started`, `macscreen.frame`, `macscreen.stopped` from a PC without it |
@@ -721,7 +790,8 @@ The desktop app also lists caps for what it serves, which phones don't list (the
   disconnect all end it; the phone gets `audio.stopped` (with `error` when another phone took over or recording
   failed). Windows records the default output with WASAPI loopback (shared mode) and converts the mix format (float or
   integer, any rate and channel count) to 48 kHz stereo; Linux runs `parec` on `@DEFAULT_MONITOR@`, or `pw-record`
-  capturing the default sink, as raw s16le 48 kHz stereo.
+  capturing the default sink, as raw s16le 48 kHz stereo. The Rust build (2.0) does the same (WASAPI loopback through
+  cpal), and when neither Linux tool is on the PATH it refuses `audio.listen` with an `error` that names the package.
 - Commands: each phone is off until "Let <phone> run commands" is on for it on the PC; while off it gets an empty
   `commands.list` and `command.run` gets `exitCode` -1. The list (sent after `hello` and pairing, and again when the
   list or the switch changes) has only `id` and `name`. Only listed IDs run: `cmd.exe /c` on Windows, `/bin/sh -c`
@@ -830,7 +900,14 @@ A PC that lists `pc-screen-out` answers the messages of "This Mac's screen on a 
   and only while "Phones can control this PC" is on and the PC can post input (not under Wayland), as `info.inputTrusted`
   says. `x` and `y` (0 to 1) map onto the shown display's current bounds in desktop pixels. Typing, keys, and scrolling
   are the usual `input` messages.
-- Capture is java.awt.Robot (GDI on Windows, XGetImage on X11), scaled down with the pointer drawn in.
+- Capture is java.awt.Robot (GDI on Windows, XGetImage on X11), scaled down with the pointer drawn in. The Rust
+  build (2.0) captures with GDI BitBlt on Windows and GetImage on X11 (displays from EnumDisplayMonitors and RandR
+  monitors), averages the pixels when scaling down, and on Wayland asks the screen cast portal (a monitor, the cursor in the
+  stream, a restore token in `portal-screen.token`), reads its PipeWire stream with `gst-launch-1.0` (`pipewiresrc`,
+  `jpegenc`) and cuts the JPEG pictures apart. The first `macscreen.start` only starts the portal's question and is
+  refused with `macscreen.stopped` and an `error` that says to allow it on the PC; the next one after the answer
+  works (with a saved token it waits a few seconds instead). Without GStreamer's PipeWire plugin it's refused with an
+  `error` that names what's missing.
 
 ### The phone as a PC's second display
 

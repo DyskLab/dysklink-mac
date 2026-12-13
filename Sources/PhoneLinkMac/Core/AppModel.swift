@@ -115,6 +115,11 @@ final class AppModel {
     var showsHistory = false
     /// The Mac care page: cleaner, duplicates, uninstall, and startup.
     var showsCare = false
+    /// The Authenticator page: two-factor codes, synced with the devices that turned it on.
+    var showsAuthenticator = false
+    var showsAbout = false
+    /// What's typed on that page, which stays when the user goes to another page and back.
+    @ObservationIgnored let authenticatorForm = AuthenticatorForm()
     var historyFilter = FileHistoryView.Filter.all
     private(set) var commands: [SavedCommand] = []
     private(set) var isInputTrusted = DeviceInput.isTrusted {
@@ -367,7 +372,11 @@ final class AppModel {
         didSet { updateBadge() }
     }
     var peerTab: PeerTab = .overview
+    /// Which part of the phone's gallery shows.
+    var galleryFilter: GalleryFilter = .all
     var contactQuery = ""
+    /// The contact open in the detail pane of the Contacts page.
+    var contactSelection: String?
     var smsQuery = ""
     var smsThread: Int64?
     var smsAddress = ""
@@ -390,6 +399,10 @@ final class AppModel {
     var localName: String { LocalDevice.name }
 
     @ObservationIgnored private var identity: LocalIdentity?
+    /// The authenticator's accounts and sync rules (see TotpBook). Nil until this Mac's identity is loaded.
+    @ObservationIgnored private(set) var authenticator: TotpBook?
+    /// Counts changes to the authenticator, so its page redraws.
+    private(set) var authenticatorRevision = 0
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var sessions: [String: PeerSession] = [:]
     @ObservationIgnored private var retained: [ObjectIdentifier: PeerSession] = [:]
@@ -447,7 +460,7 @@ final class AppModel {
         MessageType.unpair, MessageType.info, MessageType.ping, MessageType.pong, MessageType.clipboard, MessageType.clipboardHistory,
         MessageType.ring, MessageType.fileOffer, MessageType.fileChunk, MessageType.fileDone, MessageType.fileCancel,
         MessageType.fileResult, MessageType.remoteEnter, MessageType.remoteInput, MessageType.remoteLeave,
-        MessageType.remoteExit,
+        MessageType.remoteExit, MessageType.totpSync,
     ]
 
     private var directory: URL {
@@ -499,6 +512,7 @@ final class AppModel {
             loadHistory()
             let identity = try LocalIdentity.loadOrCreate(in: directory)
             self.identity = identity
+            setUpAuthenticator(identity)
             try startListener(identity: identity)
             LocalDevice.prewarm()
             startNetworkMonitor()
@@ -711,11 +725,13 @@ final class AppModel {
         for (key, value) in dialing where value === session { dialing[key] = nil }
         guard let id = session.deviceId, sessions[id] === session else { return }
         sessions[id] = nil
+        authenticator?.peerGone(id)
         lastSeen[id] = Date()
         if id == autoLockPhone, records[id] != nil { scheduleAutoLock() }
         // The phone resends active notifications when it reconnects.
         phoneData[id]?.notifications = []
         phoneData[id]?.filesLoading = false
+        if galleryBatch?.peerId == id, galleryBatch?.isDone == false { cancelGalleryBatch() }
         if phoneData[id]?.pendingSms != nil {
             phoneData[id]?.pendingSms = nil
             phoneData[id]?.smsStatus = .failed("The phone disconnected. Check on the phone whether the SMS was sent.")
@@ -1013,6 +1029,10 @@ final class AppModel {
                 requestPairing(with: id)
             }
             #endif
+        case MessageType.totpSync:
+            // From a paired phone or computer that lists the cap. Phones don't send it to each other.
+            guard records[id] != nil, let sync = envelope.totp, supportsTotp(session), let book = authenticator else { return }
+            sendTotp(book.received(from: id, sync))
         case MessageType.pairRequest:
             guard records[id] == nil, session.hello != nil else { return }
             // A code already showing for this device stays; asking again doesn't make a new one. A new request
@@ -1212,7 +1232,7 @@ final class AppModel {
             handleCamera(envelope, payload: payload, from: id, session: session)
         case MessageType.features, MessageType.notificationPosted, MessageType.notificationRemoved,
              MessageType.smsMessages, MessageType.smsNew, MessageType.smsResult, MessageType.call,
-             MessageType.contacts, MessageType.fsListing, MessageType.usage, MessageType.gallery:
+             MessageType.contacts, MessageType.fsListing, MessageType.fsResult, MessageType.usage, MessageType.gallery:
             guard records[id] != nil else { return }
             handlePhone(envelope, from: id, session: session)
         default:
@@ -1365,6 +1385,9 @@ final class AppModel {
 
     private func sendInitialState(to session: PeerSession) {
         session.send(Envelope(type: MessageType.info, info: currentInfo()))
+        if let id = session.deviceId, supportsTotp(session), let hello = session.hello, let book = authenticator {
+            sendTotp(book.peerReady(id, name: hello.name, platform: records[id]?.platform ?? hello.platform))
+        }
         if let id = session.deviceId, isComputer(id, session) {
             if clipboardEnabled, sharesClipboardHistory, let clips = clipboardHistoryProvider?(), !clips.isEmpty {
                 var envelope = Envelope(type: MessageType.clipboardHistory)
@@ -1596,7 +1619,7 @@ final class AppModel {
     private static let requiredFeature: [String: String] = [
         MessageType.notificationPosted: "notifications", MessageType.notificationRemoved: "notifications",
         MessageType.smsMessages: "sms", MessageType.smsNew: "sms", MessageType.smsResult: "sms",
-        MessageType.call: "calls", MessageType.contacts: "contacts", MessageType.fsListing: "files",
+        MessageType.call: "calls", MessageType.contacts: "contacts", MessageType.fsListing: "files", MessageType.fsResult: "files",
         MessageType.usage: "screentime", MessageType.gallery: "gallery",
     ]
 
@@ -1605,7 +1628,72 @@ final class AppModel {
     /// Gallery files asked for and on their way, oldest first. The file arrives with only its name, so it's matched
     /// to the oldest request with that name, and kept under its item ID so two photos with one name never mix.
     @ObservationIgnored private var galleryWanted: [(peerId: String, itemId: Int64, name: String, action: GalleryAction)] = []
-    enum GalleryAction { case open, save }
+    /// `save` shows the file in Finder; `saveQuietly` is for a batch, which shows all of its files once at the end.
+    enum GalleryAction { case open, save, saveQuietly, view }
+
+    /// The photo or video open in the viewer, and its local copy once it has come from the phone.
+    var galleryViewerId: Int64?
+    private(set) var galleryViewerURL: URL?
+
+    /// Opens the viewer on [item]. The file is copied from the phone first (or taken from the cache).
+    func viewGalleryItem(_ item: GalleryItem, on id: String) {
+        galleryViewerId = item.id
+        galleryViewerURL = nil
+        galleryItem(item, on: id, action: .view)
+    }
+
+    func closeGalleryViewer() {
+        galleryViewerId = nil
+        galleryViewerURL = nil
+        galleryWanted.removeAll { $0.action == .view }
+    }
+
+    /// A group of gallery items being saved to Downloads/DyskLink, a few at a time.
+    struct GalleryBatch: Equatable {
+        var peerId: String
+        var total: Int
+        var saved: [URL] = []
+        var isDone: Bool { saved.count >= total }
+    }
+
+    /// The items chosen in the gallery, by ID. Cleared when the selection ends or the device changes.
+    var gallerySelection: Set<Int64> = []
+    var gallerySelecting = false
+    private(set) var galleryBatch: GalleryBatch?
+    @ObservationIgnored private var galleryQueue: [(peerId: String, item: GalleryItem)] = []
+    /// How many files of a batch are on their way at once.
+    private static let galleryBatchParallel = 4
+
+    func endGallerySelection() {
+        gallerySelecting = false
+        gallerySelection = []
+    }
+
+    /// Saves the chosen items to Downloads/DyskLink and shows them in Finder together when the last one is in.
+    func saveGalleryItems(_ items: [GalleryItem], on id: String) {
+        guard !items.isEmpty, galleryBatch == nil || galleryBatch?.isDone == true, sessions[id] != nil else { return }
+        galleryQueue = items.map { (id, $0) }
+        galleryBatch = GalleryBatch(peerId: id, total: items.count)
+        endGallerySelection()
+        pumpGalleryBatch()
+    }
+
+    /// Stops a batch: files already saved stay, the rest are not asked for.
+    func cancelGalleryBatch() {
+        galleryQueue = []
+        galleryWanted.removeAll { $0.action == .saveQuietly }
+        galleryBatch = nil
+    }
+
+    func dismissGalleryBatch() { if galleryBatch?.isDone == true { galleryBatch = nil } }
+
+    private func pumpGalleryBatch() {
+        while galleryBatch != nil, !galleryQueue.isEmpty,
+              galleryWanted.filter({ $0.action == .saveQuietly }).count < Self.galleryBatchParallel {
+            let next = galleryQueue.removeFirst()
+            galleryItem(next.item, on: next.peerId, action: .saveQuietly)
+        }
+    }
 
     private static func galleryRequest(offset: Int) -> Envelope {
         var envelope = Envelope(type: MessageType.galleryList)
@@ -1663,8 +1751,11 @@ final class AppModel {
     }
 
     private func finishGallery(_ url: URL, action: GalleryAction) {
-        TestEnv.log("GALLERY_FILE \(url.lastPathComponent) \(action == .open ? "open" : "save")")
+        TestEnv.log("GALLERY_FILE \(url.lastPathComponent) \(action == .open ? "open" : action == .view ? "view" : "save")")
         switch action {
+        case .view:
+            // The copy of the item the viewer asked for last; one for an item it already left is ignored.
+            if url.deletingLastPathComponent().lastPathComponent == galleryViewerId.map(String.init) { galleryViewerURL = url }
         case .open:
             if !TestEnv.isDryRun { NSWorkspace.shared.open(url) }
         case .save:
@@ -1673,6 +1764,17 @@ final class AppModel {
             if (try? FileManager.default.copyItem(at: url, to: target)) != nil, !TestEnv.isDryRun {
                 NSWorkspace.shared.activateFileViewerSelecting([target])
             }
+        case .saveQuietly:
+            try? FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
+            let target = FileNames.unique(in: downloadFolder, name: url.lastPathComponent)
+            guard galleryBatch != nil else { return }
+            // A file that can't be copied still counts, so the batch always finishes.
+            let copied = (try? FileManager.default.copyItem(at: url, to: target)) != nil
+            galleryBatch?.saved.append(copied ? target : url)
+            if galleryBatch?.isDone == true, !TestEnv.isDryRun {
+                NSWorkspace.shared.activateFileViewerSelecting(galleryBatch?.saved.filter { $0.deletingLastPathComponent() == downloadFolder } ?? [])
+            }
+            Task { @MainActor [weak self] in self?.pumpGalleryBatch() }
         }
     }
 
@@ -1804,6 +1906,15 @@ final class AppModel {
                 didProbeGallery = true
                 galleryWanted.append((id, first.id, FileNames.sanitize(first.name), .save))
                 session.send(Self.galleryGet(first.id))
+            }
+        case MessageType.fsResult:
+            TestEnv.log("PHONE_FS_RESULT \(envelope.path ?? "") ok=\(envelope.ok == true) \(envelope.newName ?? "") \(envelope.error ?? "")")
+            if envelope.ok == true {
+                // Listing again shows what the phone has now, whatever the change was.
+                data.beginListing(data.folder)
+                session.send(Envelope(type: MessageType.fsList, path: data.folder, hidden: data.showHidden ? true : nil))
+            } else {
+                data.filesError = envelope.error ?? "The phone couldn't change that file"
             }
         case MessageType.fsListing:
             data.receiveListing(path: envelope.path ?? "", entries: envelope.entries ?? [], more: envelope.more == true, error: envelope.error)
@@ -1950,6 +2061,48 @@ final class AppModel {
         openPhoneFolder(folder, on: id)
     }
 
+    /// A rename or delete waiting for the user: the rename asks for a name, the delete asks to confirm.
+    struct FileChange {
+        var peerId: String
+        var path: String
+        var name: String
+        var isDirectory: Bool
+        var newName: String
+    }
+    var renameRequest: FileChange?
+    var deleteRequest: FileChange?
+
+    func askRename(_ entry: FsEntry, in folder: String, on id: String) {
+        renameRequest = FileChange(peerId: id, path: folder.isEmpty ? entry.name : "\(folder)/\(entry.name)",
+                                   name: entry.name, isDirectory: entry.isDirectory, newName: entry.name)
+    }
+
+    func askDelete(_ entry: FsEntry, in folder: String, on id: String) {
+        deleteRequest = FileChange(peerId: id, path: folder.isEmpty ? entry.name : "\(folder)/\(entry.name)",
+                                   name: entry.name, isDirectory: entry.isDirectory, newName: entry.name)
+    }
+
+    /// Sends the rename the user typed. The phone checks the name and answers with `fs.result`.
+    func confirmRename() {
+        guard let change = renameRequest else { return }
+        renameRequest = nil
+        let name = change.newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != change.name, records[change.peerId] != nil, let session = sessions[change.peerId],
+              phone(change.peerId).features.contains("files-edit") else { return }
+        var envelope = Envelope(type: MessageType.fsRename, path: change.path)
+        envelope.newName = name
+        session.send(envelope)
+    }
+
+    /// Deleting can't be undone on the phone, so this only runs after the user confirmed it.
+    func confirmDelete() {
+        guard let change = deleteRequest else { return }
+        deleteRequest = nil
+        guard records[change.peerId] != nil, let session = sessions[change.peerId],
+              phone(change.peerId).features.contains("files-edit") else { return }
+        session.send(Envelope(type: MessageType.fsDelete, path: change.path))
+    }
+
     func toggleFileSelection(_ name: String, on id: String) {
         var data = phone(id)
         if data.selectedFiles.remove(name) == nil { data.selectedFiles.insert(name) }
@@ -2072,7 +2225,7 @@ final class AppModel {
             decoder.reset()
             let latest = LatestFrame { ScreenWindow.display($0) }
             decoder.onFrame = { latest.push($0) }
-            if !TestEnv.isDryRun { ScreenWindow.show(model: self, peerId: id, name: name, info: info) }
+            if !TestEnv.isDryRun { ScreenWindow.start(model: self, peerId: id, name: name, info: info) }
             session.send(Envelope(type: MessageType.screenSync))
         case MessageType.screenFrame:
             guard screen?.peerId == id, let data = payload else { return }
@@ -2115,7 +2268,7 @@ final class AppModel {
                 let latest = LatestFrame { CameraWindow.display($0) }
                 cameraDecoder.onFrame = { latest.push($0) }
             }
-            if !TestEnv.isDryRun, let camera { CameraWindow.show(model: self, session: camera) }
+            if !TestEnv.isDryRun, let camera { CameraWindow.start(model: self, session: camera) }
             session.send(Envelope(type: MessageType.cameraSync))
         case MessageType.cameraFrame:
             guard camera?.peerId == id, let data = payload else { return }
@@ -2221,7 +2374,7 @@ final class AppModel {
     /** Used when files are dragged onto the app window. */
     func sendDroppedFiles(_ urls: [URL]) -> Bool {
         // Only onto a device's own page, never onto Advanced, File history, or Mac care.
-        guard !showsTools, !showsHistory, !showsCare,
+        guard !showsTools, !showsHistory, !showsCare, !showsAuthenticator, !showsAbout,
               let id = selectedPeerId, records[id] != nil, sessions[id] != nil else { return false }
         urls.filter(\.isFileURL).forEach { sendFile($0, to: id) }
         return true
@@ -2648,11 +2801,50 @@ final class AppModel {
         if autoLockPhone == id { autoLockPhone = nil }
         if remoteArrangement[id] != nil { remoteArrangement[id] = nil }
         infos[id] = nil
+        authenticator?.forget(id)
         phoneData[id] = nil
         incomingContacts[id] = nil
         smsDrafts[id] = nil
         galleryWanted.removeAll { $0.peerId == id }
         saveRecords()
+    }
+
+    // MARK: - Authenticator
+
+    private func setUpAuthenticator(_ identity: LocalIdentity) {
+        let url = directory.appendingPathComponent("authenticator.bin")
+        #if DEBUG
+        // Tests run with their own data folder and must not touch the login Keychain.
+        let testKey: TotpKeySource? = ProcessInfo.processInfo.environment["PHONELINK_DATA_DIR"] != nil
+            ? TotpFileKey(url: directory.appendingPathComponent("authenticator.key")) : nil
+        #else
+        let testKey: TotpKeySource? = nil
+        #endif
+        let book = TotpBook(selfId: identity.deviceId, vault: TotpFileVault(url: url, source: testKey ?? TotpKeychainKey()))
+        book.onChange = { [weak self] in self?.authenticatorRevision &+= 1 }
+        authenticator = book
+    }
+
+    /// Both sides list `totp-sync`, and the other one is a paired phone or computer (never a phone to a phone).
+    private func supportsTotp(_ session: PeerSession) -> Bool {
+        session.hello?.caps?.contains(PhoneLinkProtocol.capTotpSync) == true
+    }
+
+    /// Sends what the authenticator decided to the paired devices it names.
+    func sendTotp(_ out: TotpOutgoing) {
+        for (peer, sync) in out {
+            guard records[peer] != nil, let session = sessions[peer] else { continue }
+            var envelope = Envelope(type: MessageType.totpSync)
+            envelope.totp = sync
+            session.send(envelope)
+        }
+    }
+
+    /// A change made in the window: it's saved, and what it decides to send goes out.
+    func totpChange(_ change: (TotpBook) -> TotpOutgoing) {
+        guard let book = authenticator else { return }
+        sendTotp(change(book))
+        authenticatorRevision &+= 1
     }
 
     // MARK: - Other Macs
@@ -2826,6 +3018,20 @@ final class AppModel {
         history = records
         historyFilter = filter
         showsHistory = true
+    }
+
+    /// A book with sample accounts, for the Authenticator snapshot.
+    func loadSnapshotAuthenticator() {
+        let book = TotpBook(selfId: "mac", vault: MemoryTotpVault())
+        _ = book.add([
+            TotpEntry(issuer: "GitHub", name: "fanny@example.com", secret: "JBSWY3DPEHPK3PXP"),
+            TotpEntry(issuer: "Google", name: "fanny@example.com", secret: "GEZDGNBVGY3TQOJQ", digits: 8),
+            TotpEntry(name: "bank", secret: "MFRGGZDFMZTWQ2LK", period: 60),
+        ])
+        _ = book.peerReady("phone", name: "Sample Phone", platform: "android")
+        _ = book.setOn(true)
+        authenticator = book
+        showsAuthenticator = true
     }
 
     func loadSnapshotState(_ peers: [Peer], prompt: PairingPrompt?, addresses: [String],

@@ -21,7 +21,7 @@ enum LocalDevice {
         Hello(name: name, platform: "macos", model: model,
               protocolVersion: PhoneLinkProtocol.version, paired: paired,
               appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-              caps: BinaryFrame.localCaps)
+              caps: BinaryFrame.localCaps.map { $0 + [PhoneLinkProtocol.capTotpSync] })
     }
 
     static func info(network: String?) -> DeviceInfo {

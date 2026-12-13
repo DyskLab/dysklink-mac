@@ -14,8 +14,9 @@ struct MainView: View {
                 Rectangle().fill(Theme.stroke).frame(width: 1)
                 // The top band holds the window buttons, so pages scroll below it instead of under them.
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: 28)
-                    detail.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                    Color.clear.frame(height: 8)
+                    // On a very wide window the pages stop growing, so lines of text stay readable.
+                    detail.frame(maxWidth: 1100, maxHeight: .infinity).frame(maxWidth: .infinity).clipped()
                 }
             }
             if let prompt = model.pairingPrompt {
@@ -29,119 +30,105 @@ struct MainView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
                 LogoMark()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("DyskLink").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                    Text(model.localName).font(.system(size: 11.5))
-                        .foregroundStyle(Theme.textSecondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("DyskLink").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                    serverStatus
                 }
             }
-            serverStatus
-            Text("DEVICES")
-                .font(.system(size: 10.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 6).padding(.bottom, 16)
             OptionalScroll(enabled: animated) {
-                VStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(model.peers) { peer in
                         PeerRow(peer: peer, isSelected: peer.id == model.selectedPeerId,
                                 alerts: peer.isConnected ? model.phone(peer.id).notifications.count : 0)
                             .onTapGesture {
                                 model.selectedPeerId = peer.id
-                                model.showsTools = false
-                                model.showsHistory = false
-                                model.showsCare = false
+                                leaveTools()
                             }
                     }
                     if model.peers.isEmpty {
                         Text("No devices yet")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.leading, 6)
+                    }
+                    if let peer = selected, peer.isPaired, !peer.isComputer {
+                        VStack(spacing: 1) {
+                            ForEach(PeerTab.allCases) { tab in
+                                NavRow(icon: tab.sidebarIcon, title: tab.title, tile: tab.tile,
+                                       isOn: !leavesPeer && model.peerTab == tab,
+                                       count: tab == .notifications ? model.phone(peer.id).notifications.count : 0) {
+                                    leaveTools()
+                                    model.peerTab = tab
+                                }
+                            }
+                        }
+                        .padding(.top, 10)
                     }
                 }
             }
-            Spacer(minLength: 0)
-            historyButton
-            careButton
-            advancedButton
+            Spacer(minLength: 8)
+            VStack(spacing: 1) {
+                NavRow(icon: "lock.shield.fill", title: "Authenticator", tile: Theme.Tile.orange, isOn: model.showsAuthenticator) {
+                    open { model.showsAuthenticator = true }
+                }
+                NavRow(icon: "sparkles", title: "Mac care", tile: Theme.Tile.teal, isOn: model.showsCare) {
+                    open { model.showsCare = true }
+                }
+                NavRow(icon: "clock.arrow.circlepath", title: "File history", tile: Theme.Tile.gray, isOn: model.showsHistory) {
+                    open { model.showsHistory = true }
+                }
+                NavRow(icon: "slider.horizontal.3", title: "Advanced", tile: Theme.Tile.gray, isOn: model.showsTools) {
+                    open { model.showsTools = true }
+                    if Shared.tools.isMonitorOn { Shared.tools.monitor.refresh() }
+                }
+                // A new version, or a phone that is behind, shows as a badge: the About page has the update.
+                NavRow(icon: "info.circle.fill", title: "About", tile: Theme.Tile.gray, isOn: model.showsAbout,
+                       badge: hasUpdate ? "Update" : nil) {
+                    open { model.showsAbout = true }
+                }
+            }
         }
-        .padding(.horizontal, 18).padding(.top, 38).padding(.bottom, 18)
-        .frame(width: 272)
+        .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 14)
+        .frame(width: 262)
         .background(Theme.sidebar)
     }
 
-    private var historyButton: some View {
-        sidebarButton("clock.arrow.circlepath", "File history", isOn: model.showsHistory) {
-            model.showsTools = false
-            model.showsCare = false
-            model.showsHistory = true
-        }
+    private var leavesPeer: Bool {
+        model.showsTools || model.showsCare || model.showsAuthenticator || model.showsHistory || model.showsAbout
     }
 
-    private var careButton: some View {
-        sidebarButton("sparkles", "Mac care", isOn: model.showsCare) {
-            model.showsTools = false
-            model.showsHistory = false
-            model.showsCare = true
-        }
+    /// Closes the tool pages, so the device's own pages show again.
+    private func leaveTools() {
+        model.showsTools = false
+        model.showsHistory = false
+        model.showsCare = false
+        model.showsAuthenticator = false
+        model.showsAbout = false
     }
 
-    private func sidebarButton(_ icon: String, _ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 11) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(isOn ? Theme.mint : Theme.textSecondary)
-                .frame(width: 34, height: 34)
-                .background(Theme.contrast.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-            Spacer(minLength: 0)
-        }
-        .padding(9)
-        .background(isOn ? Theme.panelRaised : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .strokeBorder(isOn ? Theme.mint.opacity(0.35) : Color.clear))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
+    private func open(_ show: () -> Void) {
+        leaveTools()
+        show()
     }
 
     private var hasUpdate: Bool { model.hasUpdateWaiting }
 
-    private var advancedButton: some View {
-        HStack(spacing: 11) {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(model.showsTools ? Theme.mint : Theme.textSecondary)
-                .frame(width: 34, height: 34)
-                .background(Theme.contrast.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Text("Advanced").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-            Spacer(minLength: 0)
-            if hasUpdate {
-                Text("Update").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(Theme.mint, in: Capsule())
-            }
-        }
-        .padding(9)
-        .background(model.showsTools ? Theme.panelRaised : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .strokeBorder(model.showsTools ? Theme.mint.opacity(0.35) : Color.clear))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.showsHistory = false
-            model.showsCare = false
-            model.showsTools = true
-            // A waiting update opens the page that has it.
-            if hasUpdate { AdvancedLayout.shared.category = .general }
-            if Shared.tools.isMonitorOn { Shared.tools.monitor.refresh() }
-        }
-    }
-
     @ViewBuilder
     private var serverStatus: some View {
         switch model.serverState {
-        case .starting: StatusPill(text: "Getting ready…", color: Theme.amber)
-        case .listening: StatusPill(text: "Ready to connect", color: Theme.mint)
-        case .failed: StatusPill(text: "Server failed", color: Theme.coral)
+        case .starting: statusLine("Getting ready…", Theme.amber)
+        case .listening: statusLine("Ready to connect", Theme.Tile.green)
+        case .failed: statusLine("Server failed", Theme.coral)
+        }
+    }
+
+    private func statusLine(_ text: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(text).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
         }
     }
 
@@ -151,8 +138,12 @@ struct MainView: View {
             AdvancedView(tools: Shared.tools)
         } else if model.showsCare {
             MacCareView(care: Shared.care, scrolls: animated)
+        } else if model.showsAuthenticator {
+            AuthenticatorView(model: model, form: model.authenticatorForm, scrolls: animated)
         } else if model.showsHistory {
             FileHistoryView(model: model, scrolls: animated)
+        } else if model.showsAbout {
+            AboutView(scrolls: animated)
         } else if case .failed(let message) = model.serverState {
             ErrorState(message: message)
         } else if let peer = selected {
@@ -177,12 +168,13 @@ extension AppModel {
         }
     }
 
-    /// Opens the main window at Advanced › General, where the updates card is.
+    /// Opens the main window at About, where the updates card is.
     func showUpdates() {
         showsHistory = false
         showsCare = false
-        showsTools = true
-        AdvancedLayout.shared.category = .general
+        showsAuthenticator = false
+        showsTools = false
+        showsAbout = true
         MainWindow.show()
     }
 }
@@ -205,46 +197,108 @@ private struct PeerRow: View {
     var body: some View {
         HStack(spacing: 11) {
             Image(systemName: peer.isMac ? "laptopcomputer" : peer.isComputer ? "pc" : "iphone.gen3")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(peer.isConnected ? Theme.mint : Theme.textFaint)
-                .frame(width: 34, height: 34)
-                .background(Theme.contrast.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(peer.isConnected ? Theme.textPrimary : Theme.textFaint)
+                .frame(width: 30, height: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(peer.name).font(.system(size: 13, weight: .semibold))
+                Text(peer.name).font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary).lineLimit(1).truncationMode(.middle)
                 // The battery sits in the subtitle so a long name keeps its room next to the badge.
                 HStack(spacing: 0) {
                     Text(subtitle).foregroundStyle(Theme.textSecondary)
                     if let percent = peer.info?.batteryPercent, peer.isConnected, peer.isPaired {
                         Text(" · ").foregroundStyle(Theme.textFaint)
-                        Text("\(percent)%").fontWeight(.bold).foregroundStyle(Theme.text(Theme.batteryColor(percent)))
+                        Text("\(percent)%").fontWeight(.semibold).foregroundStyle(Theme.text(Theme.batteryColor(percent)))
                     }
                 }
-                .font(.system(size: 11)).lineLimit(1)
+                .font(.system(size: 11.5)).lineLimit(1)
             }
             Spacer(minLength: 0)
             if alerts > 0 {
-                HStack(spacing: 3) {
-                    Image(systemName: "bell.fill").font(.system(size: 8.5, weight: .bold))
-                    Text("\(alerts)").font(.system(size: 10.5, weight: .bold, design: .rounded))
-                }
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Theme.mint, in: Capsule())
-                .fixedSize()
-                .help("\(alerts) notifications on \(peer.name)")
+                Text("\(alerts)").font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.onSelection)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.Tile.red, in: Capsule())
+                    .fixedSize()
+                    .help("\(alerts) notifications on \(peer.name)")
             }
         }
-        .padding(9)
-        .background(isSelected ? Theme.panelRaised : Color.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .strokeBorder(isSelected ? Theme.mint.opacity(0.35) : Color.clear))
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(isSelected ? Theme.selection : Theme.stroke, lineWidth: isSelected ? 1.5 : 1))
         .contentShape(Rectangle())
     }
 
     private var subtitle: String {
         if !peer.isPaired { return "Not paired" }
         return peer.isConnected ? "Connected" : "Not connected"
+    }
+}
+
+/// A sidebar row: a coloured rounded square with a white glyph, then the name. The open page is a blue pill.
+private struct NavRow: View {
+    let icon: String
+    let title: String
+    let tile: Color
+    let isOn: Bool
+    var count = 0
+    var badge: String?
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(tile, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(title).font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(isOn ? Theme.onSelection : Theme.textPrimary)
+            Spacer(minLength: 0)
+            if count > 0 {
+                Text("\(count)").font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isOn ? Theme.onSelection : Theme.textSecondary)
+            }
+            if let badge {
+                Text(badge).font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onSelection)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(isOn ? Color.white.opacity(0.25) : Theme.selection, in: Capsule())
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(isOn ? Theme.selection : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+extension PeerTab {
+    var sidebarIcon: String {
+        switch self {
+        case .overview: "house.fill"
+        case .notifications: "bell.fill"
+        case .messages: "message.fill"
+        case .contacts: "person.2.fill"
+        case .files: "folder.fill"
+        case .gallery: "photo.fill"
+        case .screen: "display"
+        case .camera: "camera.fill"
+        }
+    }
+
+    var tile: Color {
+        switch self {
+        case .overview: Theme.Tile.gray
+        case .notifications: Theme.Tile.red
+        case .messages: Theme.Tile.green
+        case .contacts: Theme.Tile.orange
+        case .files: Theme.Tile.blue
+        case .gallery: Theme.Tile.purple
+        case .screen: Theme.Tile.cyan
+        case .camera: Theme.Tile.teal
+        }
     }
 }
 
@@ -255,10 +309,23 @@ private struct PeerDetail: View {
     let onUnpair: () -> Void
 
     var body: some View {
+        if model.peerTab == .messages {
+            // The chat fills the window's height instead of scrolling, so it grows and shrinks with it.
+            VStack(alignment: .leading, spacing: 14) {
+                hero
+                MessagesTab(model: model, peer: peer, scrolls: scrolls)
+            }
+            .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 24)
+            .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            scrollingBody
+        }
+    }
+
+    private var scrollingBody: some View {
         OptionalScroll(enabled: scrolls) {
             VStack(alignment: .leading, spacing: 14) {
                 hero
-                PeerTabBar(model: model, peer: peer)
                 switch model.peerTab {
                 case .overview: overview
                 case .notifications: NotificationsTab(model: model, peer: peer)
@@ -267,6 +334,7 @@ private struct PeerDetail: View {
                 case .files: FilesTab(model: model, peer: peer)
                 case .gallery: GalleryTab(model: model, peer: peer)
                 case .screen: ScreenTab(model: model, peer: peer)
+                case .camera: ScreenTab(model: model, peer: peer, showsCamera: true)
                 }
             }
             .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 24)
@@ -275,90 +343,85 @@ private struct PeerDetail: View {
 
     @ViewBuilder
     private var overview: some View {
-        SectionLabel("At a glance")
-        // Always the full width: one row of four, or two rows of two when the window is narrow.
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 10) { statTiles(minWidth: 130) }
-            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                let tiles = statTileList
-                GridRow { tiles[0]; tiles[1] }
-                GridRow { tiles[2]; tiles[3] }
+        Card(padding: 0) {
+            VStack(spacing: 0) {
+                let rows = statRows
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    row
+                    if index < rows.count - 1 { Divider().overlay(Theme.stroke).padding(.leading, 16) }
+                }
             }
         }
         if model.phone(peer.id).features.contains("screentime") {
             SectionLabel("Screen time")
             ScreenTimeCard(model: model, peer: peer)
         }
-        if peer.isConnected {
-            SectionLabel("Send and control")
-            FeatureCards(model: model, peer: peer, part: .transfers)
+        FeatureCards(model: model, peer: peer, part: .quick)
+        FeatureCards(model: model, peer: peer, part: .more)
+        Card {
+            HStack(spacing: 12) {
+                Image(systemName: "link.badge.plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 28, height: 28).background(Theme.Tile.red, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Unpair this phone").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text("Removes the pairing. Pair again with a code to reconnect.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Button("Unpair", action: onUnpair).buttonStyle(SecondaryButtonStyle(tint: Theme.coral))
+            }
         }
-        SectionLabel("On this Mac")
-        FeatureCards(model: model, peer: peer, part: .settings)
-        if model.phone(peer.id).features.contains("calls") { callMusicCard }
-        Button(action: onUnpair) {
-            Label("Unpair this phone", systemImage: "link.badge.plus").labelStyle(.titleOnly)
-                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.coralText)
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 6).padding(.leading, 2)
+        .padding(.top, 6)
     }
 
-    private var statTileList: [StatTile] {
+    private var statRows: [StatRow] {
         [
-            StatTile(icon: "wifi", title: "Network", value: networkText),
-            StatTile(icon: "antenna.radiowaves.left.and.right", title: "Cellular", value: cellularText),
-            StatTile(icon: "internaldrive", title: "Storage", value: storageText, bar: storageBar),
-            StatTile(icon: "phone.fill", title: "Last call", value: lastCallText),
+            StatRow(icon: "wifi", title: "Network", value: networkText),
+            StatRow(icon: "internaldrive", title: "Storage", value: storageText, bar: storageBar),
+            StatRow(icon: "phone.fill", title: "Last call", value: lastCallText),
         ]
     }
 
     @ViewBuilder
-    private func statTiles(minWidth: CGFloat) -> some View {
-        ForEach(Array(statTileList.enumerated()), id: \.offset) { _, tile in
-            tile.frame(minWidth: minWidth, maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
     private var hero: some View {
-        let full = model.peerTab == .overview
         let data = model.phone(peer.id)
         let ringing = model.ringingPhones.contains(peer.id)
-        return Card(padding: full ? 22 : 16) {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: full ? 22 : 16) {
-                    BatteryRing(percent: peer.info?.batteryPercent, charging: peer.info?.isCharging ?? false, size: full ? 112 : 76)
-                    VStack(alignment: .leading, spacing: 6) {
-                        StatusPill(
-                            text: peer.isConnected ? "Connected" : "Not connected",
-                            color: peer.isConnected ? Theme.mint : Theme.textFaint
-                        )
-                        Text(peer.name).font(.system(size: full ? 26 : 20, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                            .lineLimit(1)
-                        Text([peer.info?.model ?? peer.model, peer.info?.osVersion].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
-                        if !peer.isConnected, let lastSeen = peer.lastSeen {
-                            Text("Last seen \(lastSeen.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.system(size: 12)).foregroundStyle(Theme.textFaint)
-                        }
+        if model.peerTab == .overview {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(peer.name).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text([peer.info?.model ?? peer.model, peer.info?.osVersion].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 14)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                    if !peer.isConnected, let lastSeen = peer.lastSeen {
+                        Text("Last seen \(lastSeen.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                     }
-                    Spacer(minLength: 0)
                 }
-                if full, peer.isConnected {
-                    HStack(spacing: 10) {
-                        QuickTile(icon: "arrow.up.doc.fill", title: "Send files") { model.pickFiles(for: peer.id) }
-                        QuickTile(icon: ringing ? "speaker.slash.fill" : "speaker.wave.3.fill",
-                                  title: ringing ? "Stop ringing" : "Find phone", tint: ringing ? Theme.amber : Theme.mint) {
-                            model.ringPhone(peer.id, !ringing)
-                        }
-                        if data.features.contains("sms") {
-                            QuickTile(icon: "message.fill", title: "New SMS") { model.composeSms(to: "") }
-                        }
-                        if data.features.contains("screen") {
-                            QuickTile(icon: "rectangle.on.rectangle", title: "Phone screen") { model.peerTab = .screen }
+                Card(padding: 20) {
+                    VStack(spacing: 18) {
+                        ConnectionDiagram(macName: model.localName, peer: peer)
+                        if peer.isConnected {
+                            HStack(spacing: 10) {
+                                QuickTile(icon: "arrow.up.doc.fill", title: "Send files") { model.pickFiles(for: peer.id) }
+                                QuickTile(icon: ringing ? "speaker.slash.fill" : "speaker.wave.3.fill",
+                                          title: ringing ? "Stop ringing" : "Find phone", tint: ringing ? Theme.amber : Theme.mint) {
+                                    model.ringPhone(peer.id, !ringing)
+                                }
+                                if data.features.contains("sms") {
+                                    QuickTile(icon: "message.fill", title: "New SMS") { model.composeSms(to: "") }
+                                }
+                                if data.features.contains("screen") {
+                                    QuickTile(icon: "rectangle.on.rectangle", title: "Phone screen") { model.peerTab = .screen }
+                                }
+                            }
                         }
                     }
                 }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.peerTab.title).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                Text(peer.name).font(.system(size: 14)).foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -592,34 +655,70 @@ private struct QuickTile: View {
                 Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.stroke))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 }
 
-/// A small fact about the phone, in the "At a glance" grid.
-private struct StatTile: View {
+/// One line of facts about the phone, in the "At a glance" list.
+private struct StatRow: View {
     let icon: String
     let title: String
     let value: String
     var bar: (free: Int64, total: Int64)?
 
     var body: some View {
-        Card(padding: 14) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.mint)
-                    Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                }
-                Text(value).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                .frame(width: 22).padding(.top, 1)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                Text(value).font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let bar { StorageBar(free: bar.free, total: bar.total) }
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+/// This Mac, a line, and the phone: whether they are connected, and the phone's battery.
+private struct ConnectionDiagram: View {
+    let macName: String
+    let peer: Peer
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            node(icon: "laptopcomputer", name: macName, detail: nil)
+            VStack(spacing: 6) {
+                Capsule().fill(peer.isConnected ? Theme.Tile.green : Theme.contrast.opacity(0.2)).frame(height: 3)
+                Text(peer.isConnected ? "Connected" : "Not connected")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+            }
+            .frame(maxWidth: 220).padding(.horizontal, 14).padding(.top, 16)
+            node(icon: "iphone.gen3", name: peer.name, detail: batteryText)
+        }
+    }
+
+    private var batteryText: (String, Color)? {
+        guard let percent = peer.info?.batteryPercent, peer.isConnected else { return nil }
+        return ("\(percent)%" + ((peer.info?.isCharging ?? false) ? " charging" : ""), Theme.text(Theme.batteryColor(percent)))
+    }
+
+    private func node(icon: String, name: String, detail: (String, Color)?) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 26, weight: .regular)).foregroundStyle(Theme.textPrimary)
+                .frame(height: 34)
+            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                .lineLimit(1).truncationMode(.middle)
+            if let detail {
+                Text(detail.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(detail.1)
+            }
+        }
+        .frame(width: 160)
     }
 }

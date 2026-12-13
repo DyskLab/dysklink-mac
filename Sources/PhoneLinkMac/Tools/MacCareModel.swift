@@ -45,6 +45,8 @@ final class MacCareModel {
     var loadsOnShow = true
     /// Cleaner groups showing every item, not just the biggest five.
     var expandedGroups: Set<CleanGroup> = []
+    /// The groups whose items are listed. App caches starts open.
+    var openGroups: Set<CleanGroup> = [.caches]
     var tab: Tab = .cleaner
     let home: URL
     /// A short line after each removal, such as "Moved 12 items, 3.4 GB, to the Trash."

@@ -66,7 +66,7 @@ struct GameKeysPanel: View {
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textFaint)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
             content()
         }
     }
@@ -86,9 +86,9 @@ struct GameKeysPanel: View {
                             Spacer(minLength: 0)
                         }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(on ? Theme.onAccent : Theme.textPrimary)
+                        .foregroundStyle(on ? Theme.onSelection : Theme.textPrimary)
                         .padding(.horizontal, 8).frame(height: 26)
-                        .background(on ? Theme.mint : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 6))
+                        .background(on ? Theme.selection : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                 }

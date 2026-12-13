@@ -70,7 +70,7 @@ struct RadarView: View {
                 .shadow(color: Theme.mint.opacity(0.5), radius: 22)
             Image(systemName: "iphone.gen3.radiowaves.left.and.right")
                 .font(.system(size: 27, weight: .semibold))
-                .foregroundStyle(Theme.onAccent)
+                .foregroundStyle(Theme.onSelection)
         }
         .frame(width: 230, height: 230)
     }
@@ -211,9 +211,9 @@ struct SectionLabel: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 10.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.textFaint)
-            .padding(.top, 6).padding(.leading, 2)
+        Text(text)
+            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            .padding(.top, 10).padding(.leading, 2)
     }
 }
 
@@ -278,23 +278,23 @@ struct TabPill: View {
                 }
             }
             .fixedSize()
-            .foregroundStyle(isSelected ? Theme.onAccent : Theme.textPrimary)
+            .foregroundStyle(isSelected ? Theme.onSelection : Theme.textPrimary)
             .padding(.horizontal, 11).frame(height: 30)
-            .background(isSelected ? Theme.mint : Theme.panelRaised, in: Capsule())
-            .overlay(Capsule().strokeBorder(isSelected ? Color.clear : Theme.lightOutline))
-            .contentShape(Capsule())
+            .background(isSelected ? Theme.selection : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(isSelected ? Color.clear : Theme.lightOutline))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(help ?? title)
     }
 
     private var countFill: Color {
-        if isSelected { return Theme.onAccent.opacity(0.22) }
+        if isSelected { return Color.white.opacity(0.25) }
         return highlightsCount ? Theme.mint : Theme.mint.opacity(0.18)
     }
 
     private var countText: Color {
-        if isSelected { return Theme.onAccent }
+        if isSelected { return Theme.onSelection }
         return highlightsCount ? Theme.onAccent : Theme.textPrimary
     }
 }

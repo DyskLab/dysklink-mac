@@ -83,6 +83,30 @@ struct EmptyCard: View {
 
 // MARK: - Notifications
 
+/// Notification text with its web links made clickable. Only http and https links are linked, so a notification
+/// can't make a click open another kind of address.
+enum Linkified {
+    static func make(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
+        let whole = NSRange(text.startIndex..., in: text)
+        for match in detector.matches(in: text, options: [], range: whole) {
+            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased()),
+                  let range = Range(match.range, in: text),
+                  let target = AttributedString.Index(range.lowerBound, within: result),
+                  let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+            result[target..<end].link = url
+            result[target..<end].underlineStyle = .single
+        }
+        return result
+    }
+
+    /// The links found in a text, in order.
+    static func links(in text: String) -> [URL] {
+        make(text).runs.compactMap { $0.link }
+    }
+}
+
 struct NotificationsTab: View {
     let model: AppModel
     let peer: Peer
@@ -94,42 +118,79 @@ struct NotificationsTab: View {
         } else if data.notifications.isEmpty {
             EmptyCard(text: "No notifications on the phone.")
         } else {
-            VStack(spacing: 10) {
-                ForEach(data.notifications) { item in row(item) }
+            // Grouped by app, newest group first, one card per app.
+            let groups = Self.groups(data.notifications)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(data.notifications.count == 1 ? "1 notification" : "\(data.notifications.count) notifications")
+                        .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                }
+                ForEach(groups, id: \.app) { group in
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 8) {
+                                Text(group.app).font(.system(size: 12.5, weight: .bold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                                if group.items.count > 1 {
+                                    Text("\(group.items.count)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                                        .padding(.horizontal, 7).padding(.vertical, 1)
+                                        .background(Theme.panelRaised, in: Capsule())
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 7)
+                            .background(Theme.panelRaised.opacity(0.6))
+                            ForEach(group.items) { item in
+                                Divider().overlay(Theme.stroke)
+                                row(item)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
             }
         }
     }
 
+    private static func groups(_ items: [NotificationItem]) -> [(app: String, items: [NotificationItem])] {
+        var order: [String] = []
+        var byApp: [String: [NotificationItem]] = [:]
+        for item in items {
+            if byApp[item.app] == nil { order.append(item.app) }
+            byApp[item.app, default: []].append(item)
+        }
+        return order.map { ($0, byApp[$0] ?? []) }
+    }
+
     private func row(_ item: NotificationItem) -> some View {
-        Card {
-            HStack(alignment: .top, spacing: 12) {
-                NotificationIcon(item: item, size: 38)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(item.app).font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.mintText)
-                        Text(shortTime(item.time)).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                    }
+        HStack(alignment: .top, spacing: 12) {
+            NotificationIcon(item: item, size: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let title = item.title {
-                        Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        Text(Linkified.make(title)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(2)
                     }
-                    if let text = item.text {
-                        Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    }
+                    Spacer(minLength: 6)
+                    Text(shortTime(item.time)).font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
                 }
-                Spacer(minLength: 0)
-                NotificationPicture(item: item, size: 64)
-                if peer.isConnected {
-                    Button { model.dismissNotification(item.key, on: peer.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .background(Theme.panelRaised, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Dismiss the notification on the phone")
+                if let text = item.text {
+                    Text(Linkified.make(text)).font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
+                        .tint(Theme.mintText)
+                        .lineLimit(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
+            NotificationPicture(item: item, size: 52)
+            if peer.isConnected {
+                Button { model.dismissNotification(item.key, on: peer.id) } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                        .frame(width: 24, height: 24)
+                        .background(Theme.panelRaised, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss the notification on the phone")
+            }
         }
+        .padding(.horizontal, 14).padding(.vertical, 11)
     }
 }
 
@@ -151,7 +212,8 @@ struct MessagesTab: View {
                     Rectangle().fill(Theme.stroke).frame(width: 1)
                     conversation(data)
                 }
-                .frame(height: 540)
+                // Fills the room the window gives it, and never gets shorter than a chat can use.
+                .frame(minHeight: 380, maxHeight: .infinity)
             }
         }
     }
@@ -181,15 +243,13 @@ struct MessagesTab: View {
     private func threadList(_ data: PhoneSnapshot) -> some View {
         let shown = found(data)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Messages").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                Spacer()
+            HStack(spacing: 8) {
+                DyskField(icon: "magnifyingglass", placeholder: "Search", text: $model.smsQuery)
                 IconButton(icon: "square.and.pencil", help: "New message", tint: model.smsThread == nil ? Theme.mint : Theme.textSecondary) {
                     model.smsThread = nil
                     model.smsAddress = ""
                 }
             }
-            DyskField(icon: "magnifyingglass", placeholder: "Search name, number, or text", text: $model.smsQuery)
             OptionalScroll(enabled: scrolls) {
                 LazyVStack(spacing: 2) {
                     ForEach(shown) { threadRow($0) }
@@ -213,21 +273,23 @@ struct MessagesTab: View {
                 Avatar(name: thread.name, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(thread.name).font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        Text(thread.name).font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(selected ? Theme.onSelection : Theme.textPrimary).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(shortTime(preview.time)).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                        Text(shortTime(preview.time)).font(.system(size: 10.5))
+                            .foregroundStyle(selected ? Theme.onSelection.opacity(0.8) : Theme.textFaint)
                     }
                     Text((preview.outgoing ? "You: " : "") + preview.body.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(item.match != nil ? Theme.mintText.opacity(0.9) : Theme.textSecondary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(selected ? Theme.onSelection.opacity(0.85)
+                                         : item.match != nil ? Theme.mintText.opacity(0.9) : Theme.textSecondary)
                         .lineLimit(item.match != nil ? 2 : 1)
                 }
             }
-            .padding(8)
+            .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Theme.panelRaised : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Theme.mint.opacity(0.3) : Color.clear))
+            // The open thread is the same blue pill as the sidebar's open page.
+            .background(selected ? Theme.selection : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -270,7 +332,7 @@ struct MessagesTab: View {
                         if canSend, !draft.isEmpty, data.pendingSms == nil { model.sendSms(to: address, on: peer.id) }
                     }
                     Button { model.sendSms(to: address, on: peer.id) } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.onAccent)
+                        Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.onSelection)
                             .frame(width: 36, height: 36)
                             .background(Theme.accentGradient, in: Circle())
                             .opacity(canSend && !draft.isEmpty ? 1 : 0.35)
@@ -387,13 +449,13 @@ struct MessagesTab: View {
             if item.outgoing { Spacer(minLength: 50) }
             VStack(alignment: item.outgoing ? .trailing : .leading, spacing: 3) {
                 Text(item.body).font(.system(size: 12.5)).textSelection(.enabled)
-                    .foregroundStyle(item.outgoing ? Theme.onAccent : Theme.textPrimary)
+                    .foregroundStyle(item.outgoing ? Theme.onSelection : Theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(date(item.time).formatted(date: .omitted, time: .shortened)).font(.system(size: 9.5))
-                    .foregroundStyle(item.outgoing ? Theme.onAccent.opacity(0.6) : Theme.textFaint)
+                    .foregroundStyle(item.outgoing ? Theme.onSelection.opacity(0.7) : Theme.textFaint)
             }
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(item.outgoing ? Theme.mint : Theme.panelRaised,
+            .background(item.outgoing ? Theme.selection : Theme.panelRaised,
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             if !item.outgoing { Spacer(minLength: 50) }
         }
@@ -424,86 +486,146 @@ struct ContactsTab: View {
             let query = model.contactQuery.trimmingCharacters(in: .whitespaces)
             // The full list is sorted once when it arrives; only a search sorts here.
             let shown = query.isEmpty ? data.sortedContacts : PhoneSearch.contacts(data.contacts, query: query)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    DyskField(icon: "magnifyingglass", placeholder: "Search a name or a number, like 0812 or +62 812", text: $model.contactQuery)
-                    Button("Export vCard") { model.exportContacts(of: peer.id) }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .help("Save as a .vcf file that opens in the Contacts app")
-                        .disabled(data.contacts.isEmpty)
-                }
-                Text(query.isEmpty ? "\(data.contacts.count) contacts" : "\(shown.count) of \(data.contacts.count) contacts match")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint).padding(.leading, 2)
-                if shown.isEmpty {
-                    EmptyCard(text: data.contacts.isEmpty ? "No contacts received from the phone yet." : "No contact matches “\(query)”.")
-                } else if query.isEmpty {
-                    // Alphabetical, under a letter, when not searching.
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(data.contactSections) { section in
-                            SectionLabel(section.letter)
-                            list(section.contacts)
+            let chosen = shown.first { $0.id == model.contactSelection } ?? shown.first
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    DyskField(icon: "magnifyingglass", placeholder: "Search a name or number", text: $model.contactQuery)
+                    if shown.isEmpty {
+                        EmptyCard(text: data.contacts.isEmpty ? "No contacts received from the phone yet." : "No contact matches “\(query)”.")
+                    } else if query.isEmpty {
+                        Card(padding: 0) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(data.contactSections) { section in
+                                    Text(section.letter).font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                                        .padding(.horizontal, 14).padding(.vertical, 4)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Theme.panelRaised)
+                                    contactRows(section.contacts, chosen: chosen?.id)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                    } else {
+                        Card(padding: 0) { contactRows(shown, chosen: chosen?.id).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) }
                     }
+                    HStack {
+                        Text(query.isEmpty ? "\(data.contacts.count) contacts" : "\(shown.count) of \(data.contacts.count) match")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                        Spacer()
+                        Button("Export vCard") { model.exportContacts(of: peer.id) }
+                            .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.mintText)
+                            .disabled(data.contacts.isEmpty)
+                            .help("Save every contact as a .vcf file that opens in the Contacts app")
+                    }
+                    .padding(.horizontal, 2)
+                }
+                .frame(width: 270)
+                if let chosen {
+                    detail(chosen).frame(maxWidth: .infinity)
                 } else {
-                    list(shown)
+                    Color.clear.frame(maxWidth: .infinity)
                 }
             }
         }
     }
 
-    private func list(_ contacts: [ContactItem]) -> some View {
-        Card(padding: 4) {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
-                    if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 1).padding(.leading, 56) }
-                    row(contact)
-                }
-            }
-        }
-    }
-
-    private func row(_ contact: ContactItem) -> some View {
+    /// The picked contact: a big avatar, the two actions, and every number with its own buttons.
+    private func detail(_ contact: ContactItem) -> some View {
         let sms = model.phone(peer.id).features.contains("sms")
-        return HStack(alignment: .top, spacing: 12) {
-            Avatar(name: contact.name, size: 34)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(contact.name).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                    .textSelection(.enabled)
-                ForEach(contact.phones, id: \.self) { number in
-                    HStack(spacing: 6) {
-                        Text(number).font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(Theme.textSecondary).textSelection(.enabled)
-                        Spacer(minLength: 8)
-                        IconButton(icon: "doc.on.doc", help: "Copy \(number)") {
+        let first = contact.phones.first
+        return Card(padding: 22) {
+            VStack(spacing: 14) {
+                Avatar(name: contact.name, size: 84)
+                Text(contact.name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                    .multilineTextAlignment(.center).textSelection(.enabled)
+                HStack(spacing: 10) {
+                    if sms, let first {
+                        Button { model.composeSms(to: first) } label: {
+                            Label("Message", systemImage: "message.fill").lineLimit(1).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
+                    if let first {
+                        Button {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(number, forType: .string)
+                            NSPasteboard.general.setString(first, forType: .string)
+                        } label: {
+                            Label("Copy", systemImage: "doc.on.doc").lineLimit(1).frame(maxWidth: .infinity)
                         }
-                        if sms {
-                            IconButton(icon: "message.fill", help: "Send an SMS to \(number)", tint: Theme.mint) { model.composeSms(to: number) }
-                        }
+                        .buttonStyle(SecondaryButtonStyle())
                     }
                 }
-                if contact.phones.isEmpty {
-                    Text("No number").font(.system(size: 12)).foregroundStyle(Theme.textFaint)
+                VStack(spacing: 0) {
+                    ForEach(Array(contact.phones.enumerated()), id: \.element) { index, number in
+                        if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 1) }
+                        HStack(spacing: 8) {
+                            Text(number).font(.system(size: 13.5, design: .monospaced)).foregroundStyle(Theme.textPrimary).textSelection(.enabled)
+                            Spacer()
+                            smallButton("doc.on.doc", "Copy \(number)") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(number, forType: .string)
+                            }
+                            if sms {
+                                smallButton("message.fill", "Send an SMS to \(number)", tint: Theme.mint) { model.composeSms(to: number) }
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                    }
+                    if contact.phones.isEmpty {
+                        Text("No number").font(.system(size: 12.5)).foregroundStyle(Theme.textFaint).padding(12)
+                    }
                 }
+                .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func contactRows(_ contacts: [ContactItem], chosen: String?) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
+                if index > 0 { Rectangle().fill(Theme.stroke).frame(height: 1).padding(.leading, 56) }
+                let on = contact.id == chosen
+                HStack(spacing: 10) {
+                    Avatar(name: contact.name, size: 30)
+                    Text(contact.name).font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(on ? Theme.onSelection : Theme.textPrimary).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(on ? Theme.selection : .clear)
+                .contentShape(Rectangle())
+                .onTapGesture { model.contactSelection = contact.id }
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 9)
+    }
+
+    /// A small round button, so a number with its actions stays compact.
+    private func smallButton(_ icon: String, _ help: String, tint: Color = Theme.textSecondary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(tint)
+                .frame(width: 24, height: 24).background(Theme.panelRaised, in: Circle())
+        }
+        .buttonStyle(.plain).help(help)
     }
 }
 
 // MARK: - Files
 
 struct FilesTab: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     let peer: Peer
+
+    /// Whether the phone lets this Mac rename and delete: its "Change files" switch.
+    private var canEdit: Bool { model.phone(peer.id).features.contains("files-edit") && peer.isConnected }
 
     var body: some View {
         let data = model.phone(peer.id)
         if !data.features.contains("files") {
             FeatureOffCard(title: "File access")
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionFooters]) {
+              Section {
                 pathBar(data)
                 selectionBar(data)
                 if let error = data.filesError {
@@ -515,14 +637,51 @@ struct FilesTab: View {
                 } else if data.entries.isEmpty {
                     EmptyCard(text: "This folder is empty.")
                 } else {
-                    Card(padding: 8) {
-                        LazyVStack(spacing: 2) {
-                            ForEach(data.entries) { row($0, in: data.folder) }
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                Text("Name").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 60)
+                                Text("Size").frame(width: 80, alignment: .trailing)
+                                Text("Modified").frame(width: 96, alignment: .trailing)
+                                Color.clear.frame(width: 24, height: 1)
+                            }
+                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textFaint)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            LazyVStack(spacing: 0) {
+                                ForEach(Array(data.entries.enumerated()), id: \.element.id) { index, entry in
+                                    Rectangle().fill(Theme.stroke).frame(height: 1)
+                                    row(entry, in: data.folder)
+                                }
+                            }
                         }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
-                Text("Read-only. Downloaded files go to Downloads/DyskLink.")
+                Text(data.features.contains("files-edit")
+                     ? "Downloaded files go to Downloads/DyskLink. Deleting from here can't be undone."
+                     : "Downloaded files go to Downloads/DyskLink. To rename or delete, turn on Change files in DyskLink on the phone, under Phone data for computers.")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+              } footer: {
+                // Pinned to the bottom of the window while there is a selection.
+                actionBar(data)
+              }
+            }
+            .alert("Rename \(model.renameRequest?.isDirectory == true ? "folder" : "file")", isPresented: Binding(
+                get: { model.renameRequest != nil }, set: { if !$0 { model.renameRequest = nil } })) {
+                TextField("Name", text: Binding(get: { model.renameRequest?.newName ?? "" }, set: { model.renameRequest?.newName = $0 }))
+                Button("Rename") { model.confirmRename() }
+                Button("Cancel", role: .cancel) { model.renameRequest = nil }
+            } message: {
+                Text("Choose a new name for \u{201C}\(model.renameRequest?.name ?? "")\u{201D}.")
+            }
+            .confirmationDialog("Delete \u{201C}\(model.deleteRequest?.name ?? "")\u{201D} from the phone?", isPresented: Binding(
+                get: { model.deleteRequest != nil }, set: { if !$0 { model.deleteRequest = nil } }), titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { model.confirmDelete() }
+                Button("Cancel", role: .cancel) { model.deleteRequest = nil }
+            } message: {
+                Text(model.deleteRequest?.isDirectory == true
+                     ? "The empty folder is deleted from the phone. This can't be undone."
+                     : "The file is deleted from the phone and doesn't go to a trash. This can't be undone.")
             }
         }
     }
@@ -533,9 +692,11 @@ struct FilesTab: View {
                 let parent = (data.folder as NSString).deletingLastPathComponent
                 model.openPhoneFolder(parent, on: peer.id)
             } label: {
-                Image(systemName: "chevron.up").frame(width: 14, height: 14)
+                Image(systemName: "chevron.up").font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(data.folder.isEmpty ? Theme.textFaint : Theme.textPrimary)
+                    .frame(width: 30, height: 30).background(Theme.panelRaised, in: Circle())
             }
-            .buttonStyle(SecondaryButtonStyle())
+            .buttonStyle(.plain)
             .disabled(data.folder.isEmpty || !peer.isConnected)
             // Where you are, shown as a path rather than a button: Up and Reload are the actions.
             HStack(spacing: 6) {
@@ -554,55 +715,117 @@ struct FilesTab: View {
         }
     }
 
+    /// "Show hidden" and "Select all" sit in one quiet row; the actions bar appears only with a selection.
     private func selectionBar(_ data: PhoneSnapshot) -> some View {
         let files = data.entries.filter { !$0.isDirectory }
-        return HStack(spacing: 12) {
-            Toggle("Show hidden", isOn: Binding(
-                get: { model.phone(peer.id).showHidden },
-                set: { model.setShowHidden($0, on: peer.id) }
-            ))
-            .toggleStyle(DyskSwitchStyle(fills: false)).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-            .disabled(!peer.isConnected)
-            Spacer()
-            if !files.isEmpty {
-                Button(data.selectedFiles.count == files.count ? "Clear selection" : "Select all") {
-                    model.toggleSelectAllFiles(on: peer.id)
+        let picked = data.selectedFiles.count
+        return VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Toggle("Show hidden", isOn: Binding(
+                    get: { model.phone(peer.id).showHidden },
+                    set: { model.setShowHidden($0, on: peer.id) }
+                ))
+                .toggleStyle(DyskSwitchStyle(fills: false)).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                .disabled(!peer.isConnected)
+                Spacer()
+                if !files.isEmpty {
+                    Button(picked == files.count ? "Clear selection" : "Select all") {
+                        model.toggleSelectAllFiles(on: peer.id)
+                    }
+                    .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
                 }
-                .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
             }
-            if !data.selectedFiles.isEmpty && peer.isConnected {
-                Button("Download \(data.selectedFiles.count)") { model.downloadSelectedFiles(on: peer.id) }
-                    .buttonStyle(PrimaryButtonStyle())
+        }
+    }
+
+    /// What can be done with the picked files; it stays at the bottom of the window.
+    @ViewBuilder
+    private func actionBar(_ data: PhoneSnapshot) -> some View {
+        let picked = data.selectedFiles.count
+        let single = picked == 1 ? data.entries.first { data.selectedFiles.contains($0.name) } : nil
+        if picked > 0 && peer.isConnected {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(picked == 1 ? "1 selected" : "\(picked) selected")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Spacer()
+                    if canEdit, let entry = single {
+                        Button("Rename") { model.askRename(entry, in: data.folder, on: peer.id) }.buttonStyle(SecondaryButtonStyle())
+                        Button("Delete") { model.askDelete(entry, in: data.folder, on: peer.id) }
+                            .buttonStyle(SecondaryButtonStyle(tint: Theme.coral))
+                    }
+                    Button("Download") { model.downloadSelectedFiles(on: peer.id) }.buttonStyle(PrimaryButtonStyle())
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
             }
+            .padding(.top, 4)
+        }
+    }
+
+    /// The icon colour tells the kind of file apart at a glance.
+    private func kind(_ entry: FsEntry) -> (symbol: String, color: Color) {
+        if entry.isDirectory { return ("folder.fill", Theme.Tile.orange) }
+        switch (entry.name as NSString).pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "gif", "webp", "heic": return ("photo.fill", Theme.Tile.purple)
+        case "mp4", "mov", "mkv", "webm", "3gp": return ("film.fill", Theme.Tile.cyan)
+        case "mp3", "m4a", "wav", "ogg", "flac", "aac": return ("music.note", Theme.Tile.green)
+        case "pdf": return ("doc.richtext.fill", Theme.Tile.red)
+        case "zip", "rar", "7z", "gz", "tar": return ("archivebox.fill", Theme.Tile.gray)
+        case "apk": return ("shippingbox.fill", Theme.Tile.teal)
+        default: return ("doc.text.fill", Theme.Tile.blue)
         }
     }
 
     private func row(_ entry: FsEntry, in folder: String) -> some View {
         let path = folder.isEmpty ? entry.name : "\(folder)/\(entry.name)"
         let isSelected = model.phone(peer.id).selectedFiles.contains(entry.name)
-        return HStack(spacing: 10) {
+        let look = kind(entry)
+        return HStack(spacing: 12) {
             // Folders keep the checkbox's room, so their icons line up with the files'.
-            Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                .foregroundStyle(isSelected ? Theme.mint : Theme.textFaint).frame(width: 16)
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 16)).foregroundStyle(isSelected ? Theme.mint : Theme.textFaint).frame(width: 18)
                 .opacity(entry.isDirectory ? 0 : 1)
-            Image(systemName: entry.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(entry.isDirectory ? Theme.mint : Theme.textSecondary).frame(width: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.name).font(.system(size: 13))
-                    .foregroundStyle(entry.name.hasPrefix(".") ? Theme.textSecondary : Theme.textPrimary)
-                    .lineLimit(1).truncationMode(.middle)
-                Text(detail(entry)).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-            }
-            Spacer()
+            Image(systemName: look.symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 30, height: 30).background(look.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(entry.name).font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(entry.name.hasPrefix(".") ? Theme.textSecondary : Theme.textPrimary)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(entry.isDirectory ? "" : Format.bytes(entry.size))
+                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).frame(width: 80, alignment: .trailing)
+            Text(shortTime(entry.modified))
+                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).frame(width: 96, alignment: .trailing)
             if entry.isDirectory {
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
-            } else if peer.isConnected {
-                Button("Download") { model.downloadPhoneFile(path, on: peer.id) }
-                    .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
+                    .frame(width: 24)
+            } else if canEdit || peer.isConnected {
+                Menu {
+                    if peer.isConnected { Button("Download") { model.downloadPhoneFile(path, on: peer.id) } }
+                    if canEdit {
+                        Button("Rename…") { model.askRename(entry, in: folder, on: peer.id) }
+                        Button("Delete…", role: .destructive) { model.askDelete(entry, in: folder, on: peer.id) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                        .frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            } else {
+                Color.clear.frame(width: 24, height: 24)
             }
         }
-        .padding(8)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(isSelected ? Theme.selection.opacity(0.14) : .clear)
         .contentShape(Rectangle())
+        .contextMenu {
+            if canEdit {
+                Button("Rename…") { model.askRename(entry, in: folder, on: peer.id) }
+                Button("Delete…", role: .destructive) { model.askDelete(entry, in: folder, on: peer.id) }
+            }
+        }
         .onTapGesture {
             if !entry.isDirectory {
                 model.toggleFileSelection(entry.name, on: peer.id)
@@ -623,77 +846,146 @@ struct FilesTab: View {
 struct ScreenTab: View {
     let model: AppModel
     let peer: Peer
+    /// The Camera page shows the phone camera; the Screen page shows the phone screen.
+    var showsCamera = false
 
     var body: some View {
         let data = model.phone(peer.id)
         VStack(alignment: .leading, spacing: 14) {
-            screenCard(data)
-            cameraCard
-            if !data.features.contains("control") {
-                FeatureOffCard(title: "Control from Mac")
+            if showsCamera {
+                cameraCard
+            } else {
+                screenCard(data)
+                if !data.features.contains("control") {
+                    FeatureOffCard(title: "Control from Mac")
+                }
             }
         }
     }
 
+    /// An empty page: a picture of the idea, what it does, and the one button that starts it.
     @ViewBuilder
     private func screenCard(_ data: PhoneSnapshot) -> some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Phone screen").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text(screenStatus(data)).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+        let open = model.screen?.peerId == peer.id
+        if open && !ScreenWindow.state.inWindow {
+            screenLive
+        } else {
+        Card(padding: 28) {
+            VStack(spacing: 16) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(systemName: "display").font(.system(size: 76, weight: .thin)).foregroundStyle(Theme.textSecondary)
+                    Image(systemName: "iphone.gen3").font(.system(size: 34, weight: .regular)).foregroundStyle(Theme.mint)
+                        .offset(x: 18, y: 8)
+                }
+                .frame(height: 96).padding(.top, 6)
+                Text(open ? "Showing \(peer.name)'s screen" : "Phone screen")
+                    .font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                Text(screenStatus(data))
+                    .font(.system(size: 13)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                    .frame(maxWidth: 440).fixedSize(horizontal: false, vertical: true)
+                screenButton(data)
+                if let error = model.screenError[peer.id] {
+                    Text(error).font(.system(size: 12)).foregroundStyle(Theme.coralText).multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        }
+    }
+
+    /// The phone's screen inside the app: click and drag on it to control the phone. Window moves it to its own window.
+    private var screenLive: some View {
+        Card(padding: 12) {
+            VStack(spacing: 12) {
+                ScreenEmbedded()
+                    .frame(maxWidth: .infinity).frame(height: 560)
+                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(peer.name)'s screen").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                        Text("Click and drag on the picture to control the phone.")
+                            .font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
                     Spacer()
-                    screenButton(data)
-                }
-                if let error = model.screenError[peer.id] {
-                    Text(error).font(.system(size: 12)).foregroundStyle(Theme.coralText)
+                    Button("Rotate") { ScreenWindow.rotate() }.buttonStyle(SecondaryButtonStyle())
+                    Button("Window") { ScreenWindow.openWindow(model: model) }.buttonStyle(SecondaryButtonStyle())
+                    Button("Stop") { model.stopScreen() }.buttonStyle(SecondaryButtonStyle(tint: Theme.coral))
                 }
             }
         }
     }
 
+    /// A dark picture area with what is showing in it, and under it the camera's name and its buttons.
+    @ViewBuilder
     private var cameraCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Phone camera").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text(cameraStatus).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+        let on = model.camera?.peerId == peer.id
+        Card(padding: 12) {
+            VStack(spacing: 12) {
+                let inWindow = CameraWindow.state.inWindow
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.ink)
+                    if on && !inWindow {
+                        // The picture shows here first; Window moves it to its own window.
+                        CameraEmbedded().clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else {
+                        VStack(spacing: 8) {
+                            Image(systemName: on ? "macwindow" : "video.slash").font(.system(size: 28, weight: .light))
+                            Text(cameraPreviewText(on)).font(.system(size: 13)).multilineTextAlignment(.center)
+                        }
+                        .foregroundStyle(Color.white.opacity(0.55)).padding(24)
                     }
+                }
+                .frame(height: on && !inWindow ? 420 : 300)
+                HStack(spacing: 8) {
+                    Text("\(peer.name)'s camera").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
                     Spacer()
-                    if model.camera?.peerId == peer.id {
+                    if on {
+                        Button("Switch") { CameraWindow.state.torch = false; model.cameraControl("switch") }.buttonStyle(SecondaryButtonStyle())
+                        if model.camera?.facing != "front" {
+                            Button(CameraWindow.state.torch ? "Light off" : "Light") {
+                                CameraWindow.state.torch.toggle()
+                                model.cameraControl("torch")
+                            }
+                            .buttonStyle(SecondaryButtonStyle())
+                        }
+                        Button("Rotate") { CameraWindow.rotate() }.buttonStyle(SecondaryButtonStyle())
+                        Button(inWindow ? "Show window" : "Window") { CameraWindow.openWindow(model: model) }.buttonStyle(SecondaryButtonStyle())
                         Button("Stop") { model.stopCamera() }.buttonStyle(SecondaryButtonStyle(tint: Theme.coral))
                     } else if model.cameraRequests.contains(peer.id) {
                         Button("Cancel") { model.cancelCameraRequest(for: peer.id) }.buttonStyle(SecondaryButtonStyle())
-                    } else if peer.isConnected {
-                        Button("Use camera") { model.requestCamera(from: peer.id) }.buttonStyle(PrimaryButtonStyle())
+                    } else {
+                        Button("Start") { model.requestCamera(from: peer.id) }.buttonStyle(PrimaryButtonStyle())
                             // One phone camera is shown at a time.
-                            .disabled(model.camera != nil)
+                            .disabled(model.camera != nil || !peer.isConnected)
                             .help(model.camera.map { "\($0.peerName)'s camera is open. Close it first." } ?? "")
                     }
                 }
                 if let error = model.cameraError[peer.id] {
                     Text(error).font(.system(size: 12)).foregroundStyle(Theme.coralText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+        }
+        SectionLabel("Virtual camera")
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Use the phone camera in other apps. DyskLink can't be a system camera by itself, but OBS can pass it on as one.")
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 CameraInAppsGuide(windowTitle: "\(peer.name) camera")
             }
         }
     }
 
-    private var cameraStatus: String {
-        if model.camera?.peerId == peer.id {
-            return "Showing in a separate window."
-        }
+    private func cameraPreviewText(_ on: Bool) -> String {
+        if on { return "Showing in its own window. Close that window to bring the picture back here." }
         if model.cameraRequests.contains(peer.id) { return "Tap the notification on the phone to start the camera." }
-        return "Use the phone as a camera on this Mac. It starts only after you tap the notification on the phone, and can also be started from the phone."
+        return peer.isConnected ? "Off. Press Start, then tap the notification on the phone." : "Connect the phone to use its camera."
     }
 
     private func screenStatus(_ data: PhoneSnapshot) -> String {
-        if model.screen?.peerId == peer.id { return "Showing in a separate window. Click and drag there to control the phone." }
+        if model.screen?.peerId == peer.id { return "Showing in its own window. Close that window to bring the picture back here, or press Stop." }
         if model.screenRequests.contains(peer.id) { return "Tap the notification on the phone, then approve the Android dialog." }
         if data.features.contains("screen") { return "The phone asks for your approval every time the screen is shared." }
         return "Start from the phone with the Share the screen button, or turn on Screen requests on the phone to start from here."

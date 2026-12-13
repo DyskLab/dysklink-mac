@@ -21,6 +21,9 @@ enum ToolsSelfTest {
         defer { try? FileManager.default.removeItem(at: folder) }
         testHistory(folder)
         testLightContrast()
+        testGalleryFilter()
+        testLinkified()
+        testFileChangeMessages()
         testDecisions()
         testAssertion()
         testStayReachable()
@@ -74,6 +77,7 @@ enum ToolsSelfTest {
         testReportProblem()
         CpaceSelfTest.run(check)
         BinaryFrameSelfTest.run(check)
+        AuthenticatorSelfTest.run(check)
         // A laptop with a monitor above it, offset to the left, like a common desk.
         let laptop = CGRect(x: 0, y: 0, width: 1470, height: 956)
         let monitor = CGRect(x: -204, y: -1080, width: 1920, height: 1080)
@@ -166,6 +170,44 @@ enum ToolsSelfTest {
 
     /// Every text colour of the light look reads at 4.5:1 or more on each light surface, and the dark ink on
     /// each solid accent fill; the bright accents still reach 3:1 on the panel for icons and rings.
+    private static func testFileChangeMessages() {
+        var rename = Envelope(type: MessageType.fsRename, path: "DCIM/a.jpg")
+        rename.newName = "b.jpg"
+        let encoded = (try? JSONEncoder().encode(rename)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        check("files: a rename carries its path and new name", encoded.contains("\"newName\":\"b.jpg\"") && encoded.contains("\"path\":\"DCIM\\/a.jpg\"") || encoded.contains("\"path\":\"DCIM/a.jpg\""))
+        let reply = #"{"type":"fs.result","path":"a.txt","newName":"b.txt","ok":true}"#.data(using: .utf8)!
+        let decoded = try? JSONDecoder().decode(Envelope.self, from: reply)
+        check("files: the phone's result says whether it worked", decoded?.type == MessageType.fsResult && decoded?.ok == true && decoded?.newName == "b.txt")
+        let refused = #"{"type":"fs.result","path":"a.txt","ok":false,"error":"The folder isn't empty"}"#.data(using: .utf8)!
+        check("files: a refusal keeps the phone's reason", (try? JSONDecoder().decode(Envelope.self, from: refused))?.error == "The folder isn't empty")
+    }
+
+    private static func testLinkified() {
+        let text = "Pay at https://example.com/pay?id=7 or see www.example.org, call tel:+6281200000001 or ftp://files.example.com"
+        let links = Linkified.links(in: text).map(\.absoluteString)
+        check("links: web addresses in a notification are linked", links.contains("https://example.com/pay?id=7"))
+        check("links: only http and https are linked", !links.contains { $0.hasPrefix("tel:") || $0.hasPrefix("ftp:") })
+        check("links: text without an address has no link", Linkified.links(in: "Still meeting at three?").isEmpty)
+    }
+
+    private static func testGalleryFilter() {
+        func item(_ name: String, video: Bool = false) -> GalleryItem {
+            GalleryItem(id: 1, name: name, date: 0, size: 1, video: video, durationMs: nil, width: nil, height: nil, thumb: nil)
+        }
+        let photo = item("IMG_20261201_1010.jpg"), shot = item("Screenshot_20261201-101010.png")
+        let maker = item("Screen Shot 2026-12-01.png"), clip = item("VID_20261201.mp4", video: true)
+        let recording = item("Screen_Recording_20261201.mp4", video: true)
+        check("gallery filter: a photo is a photo only", GalleryFilter.photos.includes(photo) && !GalleryFilter.screenshots.includes(photo)
+              && !GalleryFilter.videos.includes(photo))
+        check("gallery filter: Screenshot_ and Screen Shot names are screenshots, not photos",
+              GalleryFilter.screenshots.includes(shot) && GalleryFilter.screenshots.includes(maker)
+              && !GalleryFilter.photos.includes(shot) && !GalleryFilter.photos.includes(maker))
+        check("gallery filter: videos, screen recordings included, are not photos or screenshots",
+              GalleryFilter.videos.includes(clip) && GalleryFilter.videos.includes(recording)
+              && !GalleryFilter.photos.includes(clip) && !GalleryFilter.screenshots.includes(recording))
+        check("gallery filter: All shows every item", [photo, shot, maker, clip, recording].allSatisfy { GalleryFilter.all.includes($0) })
+    }
+
     private static func testLightContrast() {
         let light = Theme.LightValues.self
         check("contrast formula: black on white is 21:1", abs(Theme.contrastRatio(0x000000, 0xFFFFFF) - 21) < 0.01)

@@ -39,8 +39,11 @@ enum MainWindow {
     }
 
     private static func makeWindow() -> NSWindow {
+        // Roomy by default, but never larger than 90% of the screen.
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+        let size = CGSize(width: min(1240, screen.width * 0.9), height: min(820, screen.height * 0.9))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 980, height: 660),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false

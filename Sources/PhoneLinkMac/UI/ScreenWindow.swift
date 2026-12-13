@@ -413,6 +413,18 @@ private struct SurfaceHost: NSViewRepresentable {
 final class ScreenWindowState {
     var showsBar = true
     var floats = UserDefaults.standard.bool(forKey: "screen.floats")
+    /// Whether the picture is in its own window. Otherwise it shows on the Screen page in the app.
+    var inWindow = false
+}
+
+/// The phone screen inside the app (the Screen page). It moves to its own window with Window, and comes back when
+/// that window closes.
+struct ScreenEmbedded: View {
+    var body: some View {
+        if !ScreenWindow.state.inWindow, let surface = ScreenWindow.currentSurface {
+            SurfaceHost(surface: surface)
+        }
+    }
 }
 
 private struct ScreenWindowContent: View {
@@ -502,8 +514,8 @@ private struct ScreenWindowContent: View {
                 Spacer(minLength: 4)
                 Button { game.enabled.toggle(); ScreenWindow.focusSurface() } label: {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(game.enabled ? Theme.onAccent : Theme.textPrimary)
-                        .frame(width: 34, height: 28).background(game.enabled ? Theme.mint : Theme.panelRaised, in: Capsule())
+                        .foregroundStyle(game.enabled ? Theme.onSelection : Theme.textPrimary)
+                        .frame(width: 34, height: 28).background(game.enabled ? Theme.selection : Theme.panelRaised, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .help("Game keys: keyboard keys tap places on the phone screen")
@@ -530,8 +542,8 @@ private struct ScreenWindowContent: View {
                 .help("Rotate right. The phone doesn't rotate.")
                 Button { ScreenWindow.toggleFloat() } label: {
                     Image(systemName: state.floats ? "pin.fill" : "pin").font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(state.floats ? Theme.onAccent : Theme.textPrimary)
-                        .frame(width: 34, height: 28).background(state.floats ? Theme.mint : Theme.panelRaised, in: Capsule())
+                        .foregroundStyle(state.floats ? Theme.onSelection : Theme.textPrimary)
+                        .frame(width: 34, height: 28).background(state.floats ? Theme.selection : Theme.panelRaised, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .help("Keep on top")
@@ -587,7 +599,8 @@ enum ScreenWindow {
     private static var surface: ScreenSurface?
     private static var closingFromModel = false
     private static let observer = Observer()
-    private static let state = ScreenWindowState()
+    static let state = ScreenWindowState()
+    static var currentSurface: ScreenSurface? { surface }
     private static let game = GameKeysModel()
     /// True while the window holds the game keys panel's extra width.
     private static var panelShown = false
@@ -628,7 +641,7 @@ enum ScreenWindow {
     }
 
     static func setBar(_ shown: Bool) {
-        guard let window, let surface, state.showsBar != shown else { return }
+        guard let window, let surface, state.inWindow, state.showsBar != shown else { return }
         state.showsBar = shown
         // The clean view for OBS hides the key markers too.
         surface.showsGameKeys = shown
@@ -647,25 +660,25 @@ enum ScreenWindow {
     /// The turn is remembered for the next session.
     /// [steps] is +1 for a quarter turn right, -1 for left.
     static func rotate(by steps: Int = 1) {
-        guard let window, let surface else { return }
+        guard let surface else { return }
         surface.quarterTurns = ((surface.quarterTurns + steps) % 4 + 4) % 4
         UserDefaults.standard.set(surface.quarterTurns, forKey: turnsKey)
-        window.setContentSize(windowSize(for: surface.displaySize))
+        window?.setContentSize(windowSize(for: surface.displaySize))
     }
 
-    static func show(model: AppModel, peerId: String, name: String, info: ScreenInfo) {
+    /// Starts showing the screen. The picture appears on the Screen page; a window opens only from [openWindow].
+    static func start(model: AppModel, peerId: String, name: String, info: ScreenInfo) {
         let videoSize = CGSize(width: info.width, height: info.height)
         game.setAspect(Double(info.width) / Double(max(info.height, 1)))
-        if let window, let surface {
+        if let surface {
             surface.videoSize = videoSize
-            window.setContentSize(windowSize(for: surface.displaySize))
+            window?.setContentSize(windowSize(for: surface.displaySize))
             return
         }
         state.showsBar = true
         let view = ScreenSurface(frame: .zero)
         view.videoSize = videoSize
         view.quarterTurns = UserDefaults.standard.integer(forKey: turnsKey) % 4
-        let content = contentSize(for: view.displaySize)
         view.onControl = { [weak model] event in model?.sendControl(event, to: peerId) }
         view.onToggleBar = { setBar(!state.showsBar) }
         game.load(peerId: peerId)
@@ -674,6 +687,25 @@ enum ScreenWindow {
         game.send = { [weak model] event in model?.sendControl(event, to: peerId) }
         view.game = game
         view.showsGameKeys = true
+        surface = view
+        screenName = name
+        screenPeer = peerId
+    }
+
+    private static var screenName = "Phone"
+    private static var screenPeer = ""
+
+    /// Moves the picture to its own window, for OBS, game keys, or a second screen. Closing it brings the picture back
+    /// to the app and the screen keeps running.
+    static func openWindow(model: AppModel) {
+        guard let view = surface else { return }
+        if let window {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let content = windowSize(for: view.displaySize)
+        let name = screenName
         let created = NSWindow(
             contentRect: NSRect(origin: .zero, size: content),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -683,15 +715,15 @@ enum ScreenWindow {
         created.isReleasedWhenClosed = false
         // Video windows stay dark in every appearance, so the picture has a dark frame.
         created.appearance = NSAppearance(named: .darkAqua)
-        created.contentView = NSHostingView(rootView: ScreenWindowContent(model: model, peerId: peerId, surface: view, state: state, game: game))
+        created.contentView = NSHostingView(rootView: ScreenWindowContent(model: model, peerId: screenPeer, surface: view, state: state, game: game))
         created.level = state.floats ? .floating : .normal
         // Skill keys follow the mouse without a button held.
         created.acceptsMouseMovedEvents = true
         created.delegate = observer
-        observer.onUserClose = { [weak model] in model?.stopScreen() }
+        observer.onUserClose = { returnToApp() }
         created.center()
         window = created
-        surface = view
+        state.inWindow = true
         NSApp.setActivationPolicy(.regular)
         created.makeKeyAndOrderFront(nil)
         created.makeFirstResponder(view)
@@ -703,6 +735,17 @@ enum ScreenWindow {
         surface?.display(buffer)
     }
 
+    /// The window was closed but the screen keeps running: the picture goes back into the app.
+    private static func returnToApp() {
+        surface?.stopKeyMonitor()
+        game.enabled = false
+        window = nil
+        panelShown = false
+        state.inWindow = false
+        state.showsBar = true
+        surface?.showsGameKeys = true
+    }
+
     static func close() {
         surface?.stopKeyMonitor()
         game.enabled = false
@@ -712,6 +755,7 @@ enum ScreenWindow {
         window = nil
         surface = nil
         panelShown = false
+        state.inWindow = false
     }
 
     private final class Observer: NSObject, NSWindowDelegate {

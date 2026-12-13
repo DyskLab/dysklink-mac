@@ -7,8 +7,6 @@ struct AdvancedView: View {
     @Bindable var tools: ToolsModel
     var scrolls = true
 
-    private static let donationURL = URL(string: "https://buymeacoffee.com/fannydevz")!
-
     /// One tool as the overview and the category pages know it.
     private struct Entry {
         let id: String
@@ -56,8 +54,9 @@ struct AdvancedView: View {
         OptionalScroll(enabled: scrolls) {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Advanced").font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.textPrimary)
-                    Text("Extra tools for this Mac. Each one stays off until you turn it on.")
+                    Text("Advanced").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                    Text(category == .overview || category == .general
+                         ? "Extra tools for this Mac. Each one stays off until you turn it on." : category.detail)
                         .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
                 }
                 categoryBar(category)
@@ -66,26 +65,16 @@ struct AdvancedView: View {
                 case .overview:
                     overview
                 case .general:
-                    // A waiting update comes first, since that's what the update badges point at.
-                    let updateFirst = Shared.model.hasUpdateWaiting
-                    if updateFirst {
-                        sectionLabel("UPDATES")
-                        updatesCard
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            appearanceCard
+                            Divider().overlay(Theme.stroke)
+                            loginCard
+                        }
                     }
-                    sectionLabel("APPEARANCE")
-                    appearanceCard
-                    sectionLabel("START AND MENU BAR")
-                    loginCard
+                    sectionLabel("Menu bar")
                     MenuBarSettings(layout: Shared.menuBar)
-                    if !updateFirst {
-                        sectionLabel("UPDATES")
-                        updatesCard
-                    }
-                    sectionLabel("ABOUT")
-                    supportCard
-                    reportCard
                 default:
-                    Text(category.detail).font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
                     ForEach(entries.filter { $0.category == category }, id: \.id) { entry in
                         ToolCard(id: entry.id, icon: entry.icon, title: entry.title, detail: entry.detail, isOn: entry.isOn) {
                             content(for: entry.id)
@@ -123,51 +112,87 @@ struct AdvancedView: View {
         }
     }
 
+    /// One segmented control: the open page is a raised cell, the count says how many of its tools are on.
     private func chips(_ selected: AdvancedCategory, showsLabels: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             ForEach(AdvancedCategory.allCases) { category in
-                let tools = entries.filter { $0.category == category }
-                let on = tools.filter { $0.isOn.wrappedValue }.count
-                TabPill(icon: category.icon, title: category.label, isSelected: category == selected,
-                        showsTitle: showsLabels, count: on > 0 ? on : nil) {
-                    AdvancedLayout.shared.category = category
+                let on = entries.filter { $0.category == category && $0.isOn.wrappedValue }.count
+                let chosen = category == selected
+                Button { AdvancedLayout.shared.category = category } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: category.icon).font(.system(size: 12, weight: .semibold))
+                        if showsLabels { Text(category.label).font(.system(size: 12.5, weight: .semibold)) }
+                        if on > 0 {
+                            Text("\(on)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
+                                .padding(.horizontal, 6).padding(.vertical, 1).background(Theme.panelRaised, in: Capsule())
+                        }
+                    }
+                    .foregroundStyle(chosen ? Theme.textPrimary : Theme.textSecondary)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(chosen ? Theme.panel : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .shadow(color: chosen ? .black.opacity(0.18) : .clear, radius: 1.5, y: 1)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
+        .padding(3)
+        .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     /// Every tool at a glance, grouped by page. A tile opens its page; the switch turns it on or off here.
     private var overview: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        @Bindable var layout = AdvancedLayout.shared
+        let query = layout.search.trimmingCharacters(in: .whitespaces).lowercased()
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                DyskField(icon: "magnifyingglass", placeholder: "Search tools", text: $layout.search)
+                HStack(spacing: 6) {
+                    TabPill(title: "All", isSelected: !layout.onlyOn) { layout.onlyOn = false }
+                    TabPill(title: "On", isSelected: layout.onlyOn, count: entries.filter { $0.isOn.wrappedValue }.count) { layout.onlyOn = true }
+                }
+                .fixedSize()
+            }
             ForEach(AdvancedCategory.allCases.filter { $0.hasTools }) { category in
+                let tools = entries.filter {
+                    $0.category == category && (!layout.onlyOn || $0.isOn.wrappedValue) && (query.isEmpty || $0.title.lowercased().contains(query) || $0.detail.lowercased().contains(query))
+                }
+                if !tools.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    sectionLabel(category.label.uppercased())
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(entries.filter { $0.category == category }, id: \.id) { entry in
-                            ToolTile(icon: entry.icon, title: entry.title, detail: entry.detail, isOn: entry.isOn) {
-                                AdvancedLayout.shared.category = category
+                    sectionLabel(category.label)
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(tools.enumerated()), id: \.element.id) { index, entry in
+                                ToolTile(icon: entry.icon, title: entry.title, detail: entry.detail, isOn: entry.isOn) {
+                                    AdvancedLayout.shared.category = category
+                                }
+                                if index < tools.count - 1 { Divider().overlay(Theme.stroke).padding(.leading, 62) }
                             }
                         }
                     }
                 }
+                }
+            }
+            if !query.isEmpty, !entries.contains(where: { $0.title.lowercased().contains(query) || $0.detail.lowercased().contains(query) }) {
+                Text("No tool matches “\(layout.search)”.").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
             }
         }
     }
 
     private func sectionLabel(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.textFaint)
-            .padding(.top, 8)
+        Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            .padding(.top, 10).padding(.leading, 2)
     }
 
     /// System, Dark, or Light for every window and the menu. The notch and phone video stay dark.
     private var appearanceCard: some View {
         let store = AppearanceStore.shared
-        return Card {
+        return VStack {
             HStack(spacing: 12) {
                 Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.mint)
-                    .frame(width: 34, height: 34)
-                    .background(Theme.mint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.Tile.gray, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Appearance").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     Text("System follows macOS. The notch and phone screens stay dark.")
@@ -181,25 +206,26 @@ struct AdvancedView: View {
                         Button(mode.label) { store.mode = mode }
                             .buttonStyle(.plain)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(chosen ? Theme.onAccent : Theme.textPrimary)
+                            .foregroundStyle(chosen ? Theme.onSelection : Theme.textPrimary)
                             .padding(.horizontal, 12).frame(height: 28)
-                            .background(chosen ? Theme.mint : Theme.panelRaised, in: Capsule())
-                            .contentShape(Capsule())
+                            .background(chosen ? Theme.selection : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
         }
+        .padding(.horizontal, 14).padding(.vertical, 11)
     }
 
     private var loginCard: some View {
         let model = Shared.model
-        return Card {
+        return VStack {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     Image(systemName: "power")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.mint)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.mint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.Tile.blue, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Open at login").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                         Text("Starts DyskLink in the menu bar when you log in, with the tools you turned on.")
@@ -227,82 +253,14 @@ struct AdvancedView: View {
                 }
             }
         }
-    }
-
-    /// Connected phones whose DyskLink is older than the newest Android release.
-    private var phonesBehind: [Peer] {
-        Shared.model.peers.filter { $0.isConnected && !$0.isComputer && Shared.updates.isPhoneBehind(Shared.model.phoneAppVersion($0.id)) }
-    }
-
-    private func phoneUpdateText(_ peer: Peer) -> String {
-        let latest = Shared.updates.latestPhone?.version
-        guard let version = Shared.model.phoneAppVersion(peer.id) else {
-            return "\(peer.name) has a DyskLink older than 0.2.0. Update it on the phone."
-        }
-        return "\(peer.name) has DyskLink \(version)" + (latest.map { ", and \($0) is out for the phone." } ?? ".")
-    }
-
-    private var updatesCard: some View {
-        let updates = Shared.updates
-        return Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.mint)
-                        .frame(width: 34, height: 34)
-                        .background(Theme.mint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Check for updates").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text("Once a day, reads the list of releases on GitHub and tells you when a new version is out. Nothing is downloaded until you choose Install or Download.")
-                            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Toggle("", isOn: Bindable(updates).checksAutomatically)
-                        .labelsHidden().toggleStyle(.switch).tint(Theme.mint)
-                }
-                HStack(spacing: 10) {
-                    Text("This is version \(UpdateChecker.currentVersion ?? "unknown").")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                    if let release = updates.available {
-                        Text("\(release.version) is available.").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
-                    } else if let status = updates.status {
-                        Text(status).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                    }
-                    Spacer()
-                    if updates.available != nil {
-                        if updates.canInstall {
-                            Button(updates.isInstalling ? "Installing…" : "Install and restart") { updates.install() }
-                                .buttonStyle(PrimaryButtonStyle()).disabled(updates.isInstalling)
-                            Button("Download") { updates.download() }.buttonStyle(SecondaryButtonStyle())
-                        } else {
-                            Button("Download") { updates.download() }.buttonStyle(PrimaryButtonStyle())
-                        }
-                        Button("Skip") { updates.skip() }.buttonStyle(SecondaryButtonStyle())
-                    }
-                    Button(updates.isChecking ? "Checking…" : "Check now") { updates.check(manual: true) }
-                        .buttonStyle(SecondaryButtonStyle()).disabled(updates.isChecking)
-                }
-                ForEach(phonesBehind) { peer in
-                    Divider().overlay(Theme.stroke)
-                    HStack(spacing: 10) {
-                        Image(systemName: "iphone.gen3").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.amber)
-                            .frame(width: 18)
-                        Text(phoneUpdateText(peer)).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Get it") { updates.openPhoneRelease() }.buttonStyle(SecondaryButtonStyle())
-                    }
-                }
-            }
-        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
     }
 
     // MARK: System Monitor
 
     private var monitorContent: some View {
         let sample = tools.monitor.sample
-        return VStack(alignment: .leading, spacing: 14) {
+        return ToolRows {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
                     StatValue(title: "CPU", value: "\(Int((sample.cpu * 100).rounded()))%")
@@ -362,7 +320,7 @@ struct AdvancedView: View {
 
     private var awakeContent: some View {
         let awake = tools.awake
-        return VStack(alignment: .leading, spacing: 12) {
+        return ToolRows {
             HStack(spacing: 12) {
                 if awake.isActive {
                     VStack(alignment: .leading, spacing: 2) {
@@ -434,7 +392,7 @@ struct AdvancedView: View {
     private var keyboardLockContent: some View {
         let lock = tools.keyboardLock
         let menu = Shared.menuBar
-        return VStack(alignment: .leading, spacing: 12) {
+        return ToolRows {
             HStack(spacing: 12) {
                 if lock.isLocked {
                     VStack(alignment: .leading, spacing: 2) {
@@ -473,7 +431,7 @@ struct AdvancedView: View {
 
     private var reachableContent: some View {
         let reachable = tools.reachable
-        return VStack(alignment: .leading, spacing: 10) {
+        return ToolRows {
             HStack(spacing: 8) {
                 Circle().fill(reachable.isActive ? Theme.mint : reachable.status == .refused ? Theme.coral : Theme.textFaint)
                     .frame(width: 8, height: 8)
@@ -514,7 +472,7 @@ struct AdvancedView: View {
     // MARK: Clipboard History
 
     private var clipboardContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ToolRows {
             ShortcutRow(tools: tools, slot: .history, combo: tools.historyShortcut, text: "Show the history, then press Return to paste")
             ShortcutRow(tools: tools, slot: .capture, combo: tools.captureShortcut, text: "Drag over part of the screen to copy its text")
             if tools.historyShortcut != .historyDefault || tools.captureShortcut != .captureDefault {
@@ -641,7 +599,7 @@ struct AdvancedView: View {
     private var mouseContent: some View {
         let mouse = tools.mouse
         let found = !mouse.mouseNames.isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
+        return ToolRows {
             HStack(spacing: 6) {
                 Image(systemName: found ? "computermouse.fill" : "computermouse")
                     .foregroundStyle(found ? Theme.mint : Theme.textFaint)
@@ -698,7 +656,7 @@ struct AdvancedView: View {
         let model = Shared.model
         let paired = model.peers.filter { $0.isComputer && $0.isPaired }
         let waiting = model.nearbyMacs.subtracting(model.peers.map(\.id)).count
-        return VStack(alignment: .leading, spacing: 10) {
+        return ToolRows {
             Text("Turn this on in DyskLink on each Mac, and on Windows or Linux PCs with DyskLink. They find each other on the same Wi-Fi or Ethernet, then appear in the sidebar. Pair once with the 6-digit code, the same way as a phone.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -774,7 +732,7 @@ struct AdvancedView: View {
     // MARK: Launcher
 
     private var launcherContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ToolRows {
             Picker("Shortcut", selection: $tools.launcherKey) {
                 ForEach(ToolsModel.LauncherKey.allCases) { Text($0.label).tag($0) }
             }
@@ -793,7 +751,7 @@ struct AdvancedView: View {
 
     private var layoutContent: some View {
         let layout = tools.layout
-        return VStack(alignment: .leading, spacing: 10) {
+        return ToolRows {
             if !Shared.model.isInputTrusted { accessibilityRow("Moving windows needs Accessibility.") }
             if let problem = layout.shortcutProblem {
                 Text(problem).font(.system(size: 12)).foregroundStyle(Theme.amberText)
@@ -842,7 +800,7 @@ struct AdvancedView: View {
     // MARK: Window Previews
 
     private var previewsContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        ToolRows {
             Toggle("Switch windows with Option + Tab", isOn: Bindable(tools.previews).usesSwitcher)
                 .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).tint(Theme.mint)
             HStack(spacing: 16) {
@@ -881,7 +839,7 @@ struct AdvancedView: View {
     private var notchContent: some View {
         let notch = tools.notch.model
         let _ = notch.modeRevision
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 0) {
             group("pages", "Pages") {
                 Picker("Open the notch by", selection: Bindable(notch).opensOnClick) {
                     Text("Pointing at it").tag(false)
@@ -925,9 +883,9 @@ struct AdvancedView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(chosen ? Theme.onAccent : Theme.textPrimary)
+                        .foregroundStyle(chosen ? Theme.onSelection : Theme.textPrimary)
                         .padding(.horizontal, 10).frame(height: 26)
-                        .background(chosen ? Theme.mint : Theme.panelRaised, in: Capsule())
+                        .background(chosen ? Theme.selection : Theme.panelRaised, in: Capsule())
                     }
                 }
                 Text("Closer icons fit more beside the camera, so it hides fewer of them, without changing the screen size. Applies to every app's icon after you log out and back in.")
@@ -945,23 +903,57 @@ struct AdvancedView: View {
                                       @ViewBuilder _ content: () -> Content) -> some View {
         let layout = AdvancedLayout.shared
         let isOpen = layout.isOpen(id)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 0) {
             Divider().overlay(Theme.stroke)
             Button { layout.toggle(id) } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
-                        .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
-                        .foregroundStyle(Theme.textSecondary)
-                    Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     Spacer()
                     if let summary {
-                        Text(summary).font(.system(size: 12)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(summary).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 14)
+                        .foregroundStyle(Theme.textFaint)
                 }
+                .padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if isOpen { content() }
+            if isOpen {
+                Divider().overlay(Theme.stroke)
+                ToolRows { content() }
+            }
+        }
+    }
+
+    private static func notchIcon(_ section: NotchModel.Section) -> String {
+        switch section {
+        case .music: "music.note"
+        case .pomodoro: "timer"
+        case .files: "tray.full.fill"
+        case .clipboard: "doc.on.clipboard.fill"
+        case .prayer: "moon.stars.fill"
+        case .weather: "cloud.sun.fill"
+        case .todo: "checklist"
+        case .water: "drop.fill"
+        case .note: "note.text"
+        case .alerts: "bell.fill"
+        }
+    }
+
+    private static func notchColor(_ section: NotchModel.Section) -> Color {
+        switch section {
+        case .music: Theme.Tile.red
+        case .pomodoro: Theme.Tile.orange
+        case .files: Theme.Tile.blue
+        case .clipboard: Theme.Tile.teal
+        case .prayer: Theme.Tile.green
+        case .weather: Theme.Tile.cyan
+        case .todo: Theme.Tile.green
+        case .water: Theme.Tile.blue
+        case .note: Theme.Tile.orange
+        case .alerts: Theme.Tile.red
         }
     }
 
@@ -970,17 +962,25 @@ struct AdvancedView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("Show in the notch").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
             // Three even columns of one-line labels, so the rows stay lined up.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: 3),
-                      alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10, alignment: .leading)],
+                      alignment: .leading, spacing: 10) {
                 ForEach(NotchModel.Section.allCases) { section in
-                    Toggle(isOn: Binding(
-                        get: { notch.isEnabled(section) && notch.hasData(section) },
-                        set: { notch.setShown(section, $0) }
-                    )) {
+                    HStack(spacing: 10) {
+                        Image(systemName: Self.notchIcon(section)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Self.notchColor(section), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         Text(section.label).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Toggle("", isOn: Binding(
+                            get: { notch.isEnabled(section) && notch.hasData(section) },
+                            set: { notch.setShown(section, $0) }
+                        ))
+                        .labelsHidden().toggleStyle(.switch).tint(Theme.mint).controlSize(.small)
+                        .disabled(!notch.hasData(section) || (notch.isShown(section) && !notch.canHide(section)))
                     }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .help(section.label)
-                    .disabled(!notch.hasData(section) || (notch.isShown(section) && !notch.canHide(section)))
                 }
             }
             .font(.system(size: 12.5)).foregroundStyle(Theme.textPrimary)
@@ -1238,42 +1238,6 @@ struct AdvancedView: View {
     private func accessibilityRow(_ text: String) -> some View {
         HintRow(text: text, button: "Allow") { Shared.model.allowInput() }
     }
-
-    private var supportCard: some View {
-        Card {
-            HStack(spacing: 14) {
-                Image(systemName: "heart.fill").font(.system(size: 18)).foregroundStyle(Theme.coral)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Support DyskLink").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                    Text("Donations help keep this project going.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                }
-                Spacer()
-                Button("Buy me a coffee") { NSWorkspace.shared.open(Self.donationURL) }
-                    .buttonStyle(SecondaryButtonStyle())
-            }
-        }
-    }
-
-    private var reportCard: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.bubble.fill").font(.system(size: 18)).foregroundStyle(Theme.sky)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(Support.reportTitle).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text(Support.reportDetail)
-                            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Button("Open WhatsApp") { Support.shared.report(connectedPhones: Shared.model.connectedPhoneCount) }
-                        .buttonStyle(SecondaryButtonStyle())
-                }
-                if Support.shared.openFailed { ReportFallback() }
-            }
-        }
-    }
 }
 
 private struct ToolCard<Content: View>: View {
@@ -1287,8 +1251,8 @@ private struct ToolCard<Content: View>: View {
     var body: some View {
         let layout = AdvancedLayout.shared
         let isOpen = !layout.isOpen("folded.\(id)")
-        Card {
-            VStack(alignment: .leading, spacing: 14) {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     ToolIcon(icon: icon, isOn: isOn)
                     VStack(alignment: .leading, spacing: 2) {
@@ -1310,9 +1274,26 @@ private struct ToolCard<Content: View>: View {
                     }
                     Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).tint(Theme.mint)
                 }
+                .padding(.horizontal, 14).padding(.vertical, 11)
                 if isOn, isOpen {
                     Divider().overlay(Theme.stroke)
-                    content
+                    content.padding(.horizontal, 14).padding(.vertical, 4)
+                }
+            }
+        }
+    }
+}
+
+/// The settings of a tool as plain rows: each child is a row, with a hairline between them.
+private struct ToolRows<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group(subviews: content) { subviews in
+                ForEach(Array(subviews.enumerated()), id: \.offset) { index, subview in
+                    if index > 0 { Divider().overlay(Theme.stroke) }
+                    subview.padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -1325,14 +1306,32 @@ private struct ToolIcon: View {
 
     var body: some View {
         Image(systemName: icon)
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(isOn ? Theme.mint : Theme.textSecondary)
-            .frame(width: 34, height: 34)
-            .background((isOn ? Theme.mint : Theme.contrast).opacity(isOn ? 0.12 : 0.05),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(isOn ? Self.color(icon) : Theme.Tile.gray, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// Each tool keeps its own color while it's on, so the list isn't one block of blue.
+    private static func color(_ icon: String) -> Color {
+        switch icon {
+        case "doc.on.clipboard.fill": Theme.Tile.teal
+        case "magnifyingglass": Theme.Tile.purple
+        case "cup.and.saucer.fill": Theme.Tile.orange
+        case "keyboard.fill": Theme.Tile.red
+        case "powerplug.fill": Theme.Tile.green
+        case "laptopcomputer.and.arrow.down": Theme.Tile.blue
+        case "rectangle.split.3x1": Theme.Tile.purple
+        case "macwindow.on.rectangle": Theme.Tile.cyan
+        case "sun.max.fill": Theme.Tile.orange
+        case "computermouse.fill": Theme.Tile.teal
+        case "gauge.with.dots.needle.33percent": Theme.Tile.green
+        case "rectangle.topthird.inset.filled": Theme.Tile.blue
+        default: Theme.Tile.blue
+        }
     }
 }
 
-/// A tool in the overview: its name, a line about it, and its switch.
+/// A tool in the overview, as a row: its name, a line about it, and its switch. A tap opens its page.
 private struct ToolTile: View {
     let icon: String
     let title: String
@@ -1341,27 +1340,19 @@ private struct ToolTile: View {
     let open: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                ToolIcon(icon: icon, isOn: isOn)
-                Spacer()
-                Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).tint(Theme.mint)
+        HStack(spacing: 12) {
+            ToolIcon(icon: icon, isOn: isOn)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1).truncationMode(.tail)
             }
-            Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
-                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                Text(isOn ? "Settings" : "Details")
-                Image(systemName: "arrow.right")
-            }
-            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(isOn ? Theme.mintText : Theme.textFaint)
+            Spacer(minLength: 8)
+            Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).tint(Theme.mint)
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(Theme.panel.opacity(0.82), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(isOn ? Theme.mint.opacity(0.35) : Theme.stroke))
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16).padding(.vertical, 11)
+        .contentShape(Rectangle())
         .onTapGesture(perform: open)
     }
 }
@@ -1592,6 +1583,10 @@ struct DisplaySliders: View {
 @Observable
 final class AdvancedLayout {
     static let shared = AdvancedLayout()
+    /// What the search box on the overview holds.
+    var search = ""
+    /// Show only the tools that are on.
+    var onlyOn = false
     private(set) var open: Set<String>
     /// Snapshots change what is open without saving it.
     var persists = true

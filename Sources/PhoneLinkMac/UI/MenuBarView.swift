@@ -129,7 +129,7 @@ struct MenuBarView: View {
             }
         case .clipboard:
             VStack(alignment: .leading, spacing: 8) {
-                caption("RECENT COPIES")
+                caption("Recent copies")
                 ForEach(recentCopies) { entry in
                     Button { tools.clipboard.copy(entry) } label: {
                         row("doc.on.doc", (entry.text ?? "").replacingOccurrences(of: "\n", with: " "))
@@ -285,9 +285,9 @@ struct MenuBarView: View {
                 } label: {
                     Text(awake.isActive ? "Stop" : "Start")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(awake.isActive ? Theme.coralText : Theme.onAccent)
+                        .foregroundStyle(awake.isActive ? Theme.coralText : Theme.onSelection)
                         .frame(width: 64, height: 26)
-                        .background(awake.isActive ? Theme.coral.opacity(0.15) : Theme.mint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(awake.isActive ? Theme.coral.opacity(0.15) : Theme.selection, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -350,9 +350,9 @@ struct MenuBarView: View {
                 Button { lock.toggle() } label: {
                     Text(lock.isLocked ? "Unlock" : "Lock")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(lock.isLocked ? Theme.coralText : Theme.onAccent)
+                        .foregroundStyle(lock.isLocked ? Theme.coralText : Theme.onSelection)
                         .frame(width: 64, height: 26)
-                        .background(lock.isLocked ? Theme.coral.opacity(0.15) : Theme.mint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(lock.isLocked ? Theme.coral.opacity(0.15) : Theme.selection, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -397,7 +397,7 @@ struct MenuBarView: View {
         let note = tools.notch.model.note
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                caption("QUICK NOTE")
+                caption("Quick note")
                 Spacer()
                 Button("Edit") { NoteEditor.show(note) }
                     .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
@@ -409,7 +409,7 @@ struct MenuBarView: View {
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.system(size: 10.5, weight: .bold)).tracking(0.8).foregroundStyle(Theme.textFaint)
+        Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textSecondary)
     }
 
     private func row(_ icon: String, _ title: String, tint: Color = Theme.textFaint) -> some View {
@@ -561,8 +561,27 @@ struct MenuWindowAnchor: NSViewRepresentable {
             pin()
         }
 
+        private var pinQueued = false
+
+        override func layout() {
+            super.layout()
+            pin()
+        }
+
+        /// Now, and once more after this turn of the run loop: SwiftUI can place the window again after a resize,
+        /// after the notification that brought us here, which left the menu hanging below the menu bar.
         func pin() {
-            guard let window, let screen = window.screen ?? NSScreen.main else { return }
+            pinNow()
+            guard !pinQueued else { return }
+            pinQueued = true
+            DispatchQueue.main.async { [weak self] in
+                self?.pinQueued = false
+                self?.pinNow()
+            }
+        }
+
+        private func pinNow() {
+            guard let window, window.isVisible, let screen = window.screen ?? NSScreen.main else { return }
             let frame = window.frame
             let top = MenuWindowAnchor.top(frame: frame, visible: screen.visibleFrame)
             guard top != frame.maxY else { return }

@@ -16,17 +16,18 @@ struct PowerSettingsCard: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Image(systemName: "leaf").font(.system(size: 13)).foregroundStyle(Theme.textPrimary).frame(width: 20)
-                        Text("Low Power Mode").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                        Image(systemName: "leaf.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(Theme.Tile.green, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text("Low Power Mode").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                         Spacer(minLength: 8)
                         ForEach(PowerSettings.LowPower.allCases) { mode in
                             let chosen = power.lowPower == mode
                             Button(mode.label) { power.setLowPower(mode) }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(chosen ? Theme.onAccent : Theme.textPrimary)
+                                .foregroundStyle(chosen ? Theme.onSelection : Theme.textPrimary)
                                 .padding(.horizontal, 9).frame(height: 25)
-                                .background(chosen ? Theme.mint : Theme.panelRaised, in: Capsule())
+                                .background(chosen ? Theme.selection : Theme.panelRaised, in: Capsule())
                                 .disabled(power.busy)
                         }
                     }
@@ -35,7 +36,8 @@ struct PowerSettingsCard: View {
                 Divider().overlay(Theme.stroke)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Image(systemName: "battery.100percent.bolt").font(.system(size: 13)).foregroundStyle(Theme.textPrimary).frame(width: 20)
+                        Image(systemName: "battery.100percent.bolt").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(Theme.Tile.gray, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         Text("Optimized Battery Charging").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                         Spacer(minLength: 8)
                         Button("Open Battery Settings") { NSWorkspace.shared.open(PowerSettings.batterySettings) }

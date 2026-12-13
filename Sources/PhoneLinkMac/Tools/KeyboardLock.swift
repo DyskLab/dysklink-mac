@@ -284,9 +284,9 @@ struct KeyboardLockBadge: View {
                 Spacer()
                 Button { lock.unlock() } label: {
                     Text("Unlock")
-                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.onAccent)
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.onSelection)
                         .frame(width: 78, height: 28)
-                        .background(Theme.mint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(Theme.selection, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

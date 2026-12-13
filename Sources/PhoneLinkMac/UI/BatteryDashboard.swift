@@ -259,7 +259,9 @@ private struct BatteryBar: View {
             let nub: CGFloat = 3, inset: CGFloat = 2.5
             let bodyW = geo.size.width - nub - 1.5, h = height
             let inner = bodyW - inset * 2
-            let color = Self.color(charging: charging, onBattery: onBattery)
+            // A clean fill and a label that reads on it: dark on amber, white on blue and on the gray.
+            let color: Color = onBattery ? Color(dark: 0xFFC35C, light: 0xF2A93B) : charging ? Theme.selection : Color(dark: 0x8C96A8, light: 0x6B7686)
+            let onFillText: Color = onBattery ? Theme.onAccent : charging ? Theme.onSelection : Color(dark: 0x090D13, light: 0xFFFFFF)
             let x = { (value: Int) in inset + inner * CGFloat(min(max(value, 0), 100)) / 100 }
             let fillW = max(h * 0.4, x(percent) - inset)
             let fillShape = RoundedRectangle(cornerRadius: compact ? 4 : 5, style: .continuous)
@@ -309,7 +311,7 @@ private struct BatteryBar: View {
                         .font(.system(size: compact ? 9.5 : 11, weight: .semibold))
                     Text("\(percent)%").font(.system(size: compact ? 11.5 : 13, weight: .semibold).monospacedDigit())
                 }
-                .foregroundStyle(inside ? Theme.onAccent.opacity(0.9) : Theme.textPrimary)
+                .foregroundStyle(inside ? onFillText : Theme.textPrimary)
                 .frame(height: h)
                 .offset(x: inside ? inset + 7 : inset + fillW + 6)
             }

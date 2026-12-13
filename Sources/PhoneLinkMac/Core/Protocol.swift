@@ -15,6 +15,8 @@ enum PhoneLinkProtocol {
     static let maxScreenFrameBytes = 760 * 1024
     static let pairingTimeout: TimeInterval = 60
     static let maxClipboardChars = 256 * 1024
+    /// Listed in `hello.caps` by every device that syncs the authenticator.
+    static let capTotpSync = "totp-sync"
     /// Platforms that are computers; anything else in hello is a phone.
     static let computers: Set<String> = ["macos", "windows", "linux"]
     /// Raw bytes per `file.chunk`. Every receiver (Mac, Android, desktop) takes chunks of any size, so smaller
@@ -308,6 +310,10 @@ struct Envelope: Codable {
     /// On `gallery.get`: which photo or video to send.
     var galleryId: Int64?
     var path: String?
+    /// On `fs.rename`: the new name, with no folder. On `fs.result` of a rename: the name it now has.
+    var newName: String?
+    /// On `fs.result`: whether the change was made.
+    var ok: Bool?
     var hidden: Bool?
     var entries: [FsEntry]?
     var error: String?
@@ -323,6 +329,8 @@ struct Envelope: Codable {
     var control: ControlEvent?
     var notch: NotchState?
     var notchAction: NotchAction?
+    /// On `totp.sync`: the authenticator's records.
+    var totp: TotpSync?
     /// On `ring`: `start`, `stop`, or `stopped`.
     var ring: String?
     /// On `mac.action`: `lock`, `awake.start`, or `awake.stop`.
@@ -408,6 +416,11 @@ enum MessageType {
     static let fsList = "fs.list"
     static let fsListing = "fs.listing"
     static let fsGet = "fs.get"
+    /// Rename one file or folder (`path`, `newName`). Needs the phone's "Change files" switch (`files-edit`).
+    static let fsRename = "fs.rename"
+    /// Delete one file or an empty folder (`path`). Needs `files-edit` too.
+    static let fsDelete = "fs.delete"
+    static let fsResult = "fs.result"
     static let screenRequest = "screen.request"
     static let screenStarted = "screen.started"
     static let screenFrame = "screen.frame"
@@ -433,6 +446,8 @@ enum MessageType {
     static let macScreenPointer = "macscreen.pointer"
     static let control = "control"
     static let notchState = "notch.state"
+    /// The authenticator's accounts, kept in step between paired devices that list `totp-sync`.
+    static let totpSync = "totp.sync"
     static let notchAction = "notch.action"
     static let ring = "ring"
     static let macAction = "mac.action"

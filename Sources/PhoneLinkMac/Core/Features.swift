@@ -29,7 +29,7 @@ enum TestEnv {
 // MARK: - Phone data
 
 enum PeerTab: String, CaseIterable, Identifiable {
-    case overview, notifications, messages, contacts, files, gallery, screen
+    case overview, notifications, messages, contacts, files, gallery, screen, camera
 
     var id: String { rawValue }
 
@@ -42,6 +42,7 @@ enum PeerTab: String, CaseIterable, Identifiable {
         case .files: return "Files"
         case .gallery: return "Gallery"
         case .screen: return "Screen"
+        case .camera: return "Camera"
         }
     }
 
@@ -54,6 +55,7 @@ enum PeerTab: String, CaseIterable, Identifiable {
         case .files: return "folder.fill"
         case .gallery: return "photo.on.rectangle.angled"
         case .screen: return "rectangle.on.rectangle"
+        case .camera: return "camera.fill"
         }
     }
 }
@@ -119,6 +121,7 @@ struct PhoneSnapshot: Equatable {
         if !new.contains("contacts") { setContacts([]) }
         if !new.contains("screentime") { usage = nil; usageTime = nil }
         if !new.contains("gallery") { gallery = []; galleryLoading = false; galleryEnd = false; galleryError = nil }
+        if !new.contains("files") || !new.contains("files-edit") { filesError = nil }
         if !new.contains("files") { folder = ""; entries = []; filesLoading = false; filesError = nil; selectedFiles = []; showHidden = false }
     }
 

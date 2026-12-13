@@ -40,6 +40,7 @@ enum Snapshots {
                                            error: "That code isn't right. Check the code on New Phone and try again."), "4c-pairing-wrong", folder)
         let demo = demoPhone()
         saveHistory(folder)
+        saveAuthenticator(folder)
         saveCare(folder)
         var off = PhoneSnapshot()
         off.apply(features: [])
@@ -53,10 +54,33 @@ enum Snapshots {
         save([phone], nil, "7d-messages-picked", folder, phone: demo, tab: .messages) { $0.smsThread = nil; $0.smsAddress = "081200000002"; $0.smsDraft = "Halo Budi" }
         save([phone], nil, "5b-overview-commands", folder, phone: demo, tab: .overview) { $0.newCommandName = "Sleep" }
         save([phone], nil, "5c-overview-narrow", folder, phone: demo, tab: .overview)
+        save([phone], nil, "5h-overview-wide", folder, phone: demo, tab: .overview)
+        save([phone], nil, "7f-messages-wide", folder, phone: demo, tab: .messages)
         save([phone], nil, "5d-overview-blocked", folder, phone: demo, tab: .overview) { $0.loadSnapshotHints() }
         save([phone], nil, "7e-messages-narrow", folder, phone: demo, tab: .messages)
         save([phone], nil, "8c-contacts-narrow", folder, phone: demo, tab: .contacts)
         save([phone], nil, "9-files", folder, phone: demo, tab: .files)
+        var galleryDemo = demo
+        galleryDemo.apply(features: ["notifications", "sms", "calls", "contacts", "files", "screen", "control", "screentime", "gallery"])
+        var galleryItems: [GalleryItem] = []
+        for n in 1...14 {
+            let isVideo = n % 5 == 0
+            let name: String = n % 4 == 0 ? "Screenshot_2026120\(n).png" : (isVideo ? "VID_2026120\(n).mp4" : "IMG_2026120\(n).jpg")
+            galleryItems.append(GalleryItem(id: Int64(n), name: name, date: Int64(Date().timeIntervalSince1970 * 1000) - Int64(n) * 3 * 86_400_000, size: 1000, video: isVideo,
+                                            durationMs: isVideo ? 12_000 : nil, width: 100, height: 100, thumb: nil))
+        }
+        galleryDemo.receiveGallery(galleryItems, more: false, end: true, error: nil)
+        save([phone], nil, "9b-gallery", folder, phone: galleryDemo, tab: .gallery)
+        save([phone], nil, "9c-gallery-select", folder, phone: galleryDemo, tab: .gallery) { model in
+            model.gallerySelecting = true
+            model.gallerySelection = [1, 2, 4, 7]
+        }
+        save([phone], nil, "9d-gallery-screenshots", folder, phone: galleryDemo, tab: .gallery) { $0.galleryFilter = .screenshots }
+        let viewerModel = AppModel()
+        viewerModel.loadSnapshotState([phone], prompt: nil, addresses: ["192.168.1.20"], phone: galleryDemo, tab: .gallery)
+        viewerModel.galleryViewerId = galleryItems[1].id
+        write(GalleryViewer(model: viewerModel, peerId: phone.id, items: galleryItems).background(Theme.background), "9f-gallery-viewer", folder)
+        save([phone], nil, "9e-camera", folder, phone: demo, tab: .camera)
         save([phone], nil, "11-screen", folder, phone: demo, tab: .screen)
         save([phone], nil, "10-off", folder, phone: off, tab: .messages)
         renderTools(to: folder)
@@ -67,7 +91,7 @@ enum Snapshots {
     /// The sample phone the snapshots and the live windows show.
     static func demoPhone() -> PhoneSnapshot {
         var demo = PhoneSnapshot()
-        demo.apply(features: ["notifications", "sms", "calls", "contacts", "files", "screen", "control", "screentime"])
+        demo.apply(features: ["notifications", "sms", "calls", "contacts", "files", "files-edit", "screen", "control", "screentime"])
         demo.usage = UsageReport(since: 0, totalMs: 4 * 3_600_000 + 12 * 60_000, apps: [
             UsageApp(pkg: "chat", name: "WhatsApp", ms: 92 * 60_000), UsageApp(pkg: "video", name: "YouTube", ms: 71 * 60_000),
             UsageApp(pkg: "social", name: "Instagram", ms: 38 * 60_000), UsageApp(pkg: "maps", name: "Maps", ms: 9 * 60_000),
@@ -229,8 +253,7 @@ enum Snapshots {
         let release = UpdateChecker.Release(version: "0.1.4", url: UpdateChecker.pageURL)
         UpdateChecker.versionOverride = "0.1.3"
         Shared.updates.showForSnapshot(release)
-        // The General page down to the updates card, which is near the bottom.
-        write(AdvancedView(tools: tools, scrolls: false).frame(width: 708, height: 1700, alignment: .top)
+        write(AboutView(scrolls: false).frame(width: 760, height: 1100, alignment: .top)
             .background(Theme.background).toggleStyle(.dyskSwitch).snapshotScheme(), "25-updates", folder)
         write(AdvancedView(tools: tools, scrolls: false).frame(width: 708, height: 1500, alignment: .top)
             .background(Theme.background).toggleStyle(.dyskSwitch).snapshotScheme(), "29-advanced-top", folder)
@@ -515,6 +538,13 @@ enum Snapshots {
         render(startup, "44-care-startup", height: 900)
     }
 
+    private static func saveAuthenticator(_ folder: String) {
+        let model = AppModel()
+        model.loadSnapshotAuthenticator()
+        write(AuthenticatorView(model: model, form: model.authenticatorForm, scrolls: false, fixedNow: 1_700_000_000_000)
+            .frame(width: 760).background(Theme.background), "22-authenticator", folder)
+    }
+
     private static func saveHistory(_ folder: String) {
         let now = Date()
         let records = [
@@ -536,8 +566,9 @@ enum Snapshots {
         model.loadSnapshotState(peers, prompt: prompt, addresses: ["192.168.1.20"], phone: phone, tab: tab)
         setup(model)
         let tall = name == "2-devices" || name == "5-overview" || name == "5b-overview-commands" || name == "5d-overview-blocked"
-        let narrow = name.hasSuffix("-narrow")
-        let view = MainView(model: model, animated: false).frame(width: narrow ? 860 : 980, height: tall ? 1280 : 800)
+        let narrow = name.hasSuffix("-narrow"), wide = name.hasSuffix("-wide")
+        let view = MainView(model: model, animated: false)
+            .frame(width: narrow ? 860 : wide ? 1800 : 980, height: tall ? 2600 : wide ? 1100 : 800)
         let renderer = ImageRenderer(content: view.snapshotScheme())
         renderer.scale = 1.5
         guard let image = renderer.cgImage,

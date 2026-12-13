@@ -71,7 +71,7 @@ struct MacCareView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Mac care").font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.textPrimary)
+            Text("Mac care").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.textPrimary)
             Text("Free up space and tidy this Mac. Everything removed goes to the Trash, so you can put it back.")
                 .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
         }
@@ -144,19 +144,20 @@ struct MacCareView: View {
     private var cleaner: some View {
         VStack(alignment: .leading, spacing: 12) {
             Card {
-                HStack(spacing: 14) {
-                    bigIcon("sparkles", Theme.mint)
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 18) {
+                    VStack(alignment: .leading, spacing: 4) {
                         if care.isCleaning {
-                            Text("Looking through \(care.cleanStep ?? "")…").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                            Text("This takes a moment on a full disk.").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                            Text("Looking through \(care.cleanStep ?? "")…").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                            Text("This takes a moment on a full disk.").font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary)
                         } else if care.cleanScanned {
-                            Text("\(Format.bytes(care.cleanTotal)) found").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                            Text("Caches, logs, and developer files are ticked. Your own files never are.").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                            Text(Format.bytes(care.cleanTotal)).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                            Text("can be cleaned. Caches, logs, and developer files are ticked. Your own files never are.")
+                                .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                            breakdown
                         } else {
-                            Text("Find space to free").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                            Text("Find space to free").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                             Text("Caches, logs, developer files, installers, old downloads, and big files. Nothing is removed until you choose.")
-                                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                                .font(.system(size: 12.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer()
@@ -166,8 +167,11 @@ struct MacCareView: View {
                     }
                 }
             }
-            ForEach(CleanGroup.allCases, id: \.self) { group in
-                if let items = care.cleanGroups[group], !items.isEmpty { CleanGroupCard(group: group, items: items, care: care) }
+            groupSection(CleanGroup.allCases.filter { $0.selectedByDefault })
+            if CleanGroup.allCases.contains(where: { !$0.selectedByDefault && !(care.cleanGroups[$0] ?? []).isEmpty }) {
+                Text("Check before removing").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    .padding(.leading, 2).padding(.top, 6)
+                groupSection(CleanGroup.allCases.filter { !$0.selectedByDefault })
             }
             if care.cleanScanned && care.cleanTotal == 0 {
                 Text("Nothing to clean right now.").font(.system(size: 13)).foregroundStyle(Theme.textSecondary).padding(.leading, 2)
@@ -175,17 +179,62 @@ struct MacCareView: View {
         }
     }
 
+    /// The groups of one kind in a single card, one compact row each; the chevron opens a group's items.
+    @ViewBuilder
+    private func groupSection(_ groups: [CleanGroup]) -> some View {
+        let shown = groups.filter { !(care.cleanGroups[$0] ?? []).isEmpty }
+        if !shown.isEmpty {
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(shown.enumerated()), id: \.element) { index, group in
+                        if index > 0 { Divider().overlay(Theme.stroke) }
+                        CleanGroupCard(group: group, items: care.cleanGroups[group] ?? [], care: care)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A bar that shows where the space comes from, with a legend.
+    private var breakdown: some View {
+        let parts = CleanGroup.allCases.compactMap { group -> (CleanGroup, Int64)? in
+            let size = (care.cleanGroups[group] ?? []).reduce(Int64(0)) { $0 + $1.size }
+            return size > 0 ? (group, size) : nil
+        }
+        let total = max(parts.reduce(Int64(0)) { $0 + $1.1 }, 1)
+        return VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { proxy in
+                HStack(spacing: 2) {
+                    ForEach(parts, id: \.0) { part in
+                        Rectangle().fill(part.0.tint).frame(width: max(3, proxy.size.width * CGFloat(part.1) / CGFloat(total)))
+                    }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 9).frame(maxWidth: 420)
+            HStack(spacing: 12) {
+                ForEach(parts, id: \.0) { part in
+                    HStack(spacing: 5) {
+                        Circle().fill(part.0.tint).frame(width: 7, height: 7)
+                        Text(part.0.title).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                    }
+                }
+            }
+        }
+        .padding(.top, 6)
+    }
+
     // MARK: Duplicates
 
     private var duplicates: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 14) {
-                        bigIcon("doc.on.doc", Theme.violet)
-                        VStack(alignment: .leading, spacing: 3) {
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        iconTile("doc.on.doc", Theme.Tile.purple)
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(care.isFindingDups ? "Checked \(care.dupChecked) files…" : "Find files saved more than once")
-                                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                             Text("Files count as copies only when every byte is the same, not just the name.")
                                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                         }
@@ -194,23 +243,33 @@ struct MacCareView: View {
                             .buttonStyle(care.isFindingDups || care.dupScanned ? AnyButtonStyle(SecondaryButtonStyle()) : AnyButtonStyle(PrimaryButtonStyle()))
                             .disabled(care.dupFolders.isEmpty)
                     }
-                    SectionLabel("Look in")
-                    WrapLayout(spacing: 6) {
-                        ForEach(MacCareModel.folderChoices, id: \.self) { name in
-                            let url = care.home.appendingPathComponent(name)
-                            chip(name, on: care.dupFolders.contains(url)) { care.toggleFolder(url) }
-                        }
-                        ForEach(care.dupFolders.filter { url in !MacCareModel.folderChoices.contains { care.home.appendingPathComponent($0) == url } }, id: \.self) { url in
-                            chip(url.lastPathComponent, on: true) { care.toggleFolder(url) }
-                        }
-                        chip("Add folder…", on: false, icon: "plus") { care.addFolder() }
-                    }
-                    HStack(spacing: 6) {
-                        Text("Skip files under").font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                        ForEach([(Int64(100_000), "100 KB"), (1_000_000, "1 MB"), (10_000_000, "10 MB")], id: \.0) { value, label in
-                            chip(label, on: care.dupMinimum == value) { care.dupMinimum = value }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    Divider().overlay(Theme.stroke)
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("Look in").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).frame(width: 110, alignment: .leading)
+                        WrapLayout(spacing: 6) {
+                            ForEach(MacCareModel.folderChoices, id: \.self) { name in
+                                let url = care.home.appendingPathComponent(name)
+                                chip(name, on: care.dupFolders.contains(url)) { care.toggleFolder(url) }
+                            }
+                            ForEach(care.dupFolders.filter { url in !MacCareModel.folderChoices.contains { care.home.appendingPathComponent($0) == url } }, id: \.self) { url in
+                                chip(url.lastPathComponent, on: true) { care.toggleFolder(url) }
+                            }
+                            chip("Add folder…", on: false, icon: "plus") { care.addFolder() }
                         }
                     }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    Divider().overlay(Theme.stroke)
+                    HStack(spacing: 12) {
+                        Text("Skip files under").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).frame(width: 110, alignment: .leading)
+                        HStack(spacing: 6) {
+                            ForEach([(Int64(100_000), "100 KB"), (1_000_000, "1 MB"), (10_000_000, "10 MB")], id: \.0) { value, label in
+                                chip(label, on: care.dupMinimum == value) { care.dupMinimum = value }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
                 }
             }
             if care.dupScanned && care.dupGroups.isEmpty {
@@ -231,32 +290,35 @@ struct MacCareView: View {
 
     // MARK: Uninstall
 
-    @ViewBuilder
     private var uninstall: some View {
-        if let app = care.chosenApp {
-            AppUninstallCard(app: app, care: care) { care.confirm = .uninstall(app) }
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
+        let shown = care.shownApps
+        return HStack(alignment: .top, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     DyskField(icon: "magnifyingglass", placeholder: "Search apps", text: $care.appQuery)
                     chip("Name", on: !care.sortBySize) { care.sortBySize = false }
                     chip("Size", on: care.sortBySize) { care.sortBySize = true }
                 }
-                Text("Apps from Apple and DyskLink itself aren't listed.").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
-                let shown = care.shownApps
-                let lastId = shown.last?.id
-                Card(padding: 6) {
+                Card(padding: 0) {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { app in
-                            AppRow(app: app) { care.choose(app) }
-                            if app.id != lastId { Divider().overlay(Theme.stroke).padding(.leading, 52) }
+                            AppRow(app: app, selected: care.chosenApp?.id == app.id) { care.choose(app) }
+                            if app.id != shown.last?.id { Divider().overlay(Theme.stroke).padding(.leading, 52) }
                         }
                         if shown.isEmpty {
                             Text(care.isLoadingApps ? "Loading apps…" : "No apps match.")
                                 .font(.system(size: 13)).foregroundStyle(Theme.textSecondary).padding(14)
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+                Text("Apps from Apple and DyskLink itself aren't listed.").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+            }
+            .frame(width: 290)
+            if let app = care.chosenApp {
+                AppUninstallCard(app: app, care: care) { care.confirm = .uninstall(app) }.frame(maxWidth: .infinity)
+            } else {
+                EmptyCard(text: "Choose an app to see what it left on this Mac.").frame(maxWidth: .infinity)
             }
         }
     }
@@ -265,17 +327,18 @@ struct MacCareView: View {
 
     private var startup: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Card {
-                HStack(spacing: 14) {
-                    bigIcon("person.crop.circle.badge.checkmark", Theme.mint)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Login items").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            Card(padding: 0) {
+                HStack(spacing: 12) {
+                    iconTile("person.crop.circle.badge.checkmark", Theme.Tile.blue)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Login items").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                         Text("Apps that open when you log in are set in System Settings. macOS doesn't let other apps change that list.")
                             .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button("Open") { care.openLoginItems() }.buttonStyle(SecondaryButtonStyle())
                 }
+                .padding(.horizontal, 14).padding(.vertical, 10)
             }
             if let error = care.startupError {
                 Text(error).font(.system(size: 12)).foregroundStyle(Theme.coralText)
@@ -284,7 +347,7 @@ struct MacCareView: View {
             SectionLabel("Your background agents")
             Text("Small programs apps set to run in the background for your account. Turning one off stops it now and at the next login; turn it back on any time.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-            Card(padding: 6) {
+            Card(padding: 0) {
                 VStack(spacing: 0) {
                     ForEach(mine) { item in
                         StartupRow(item: item, editable: true,
@@ -293,7 +356,7 @@ struct MacCareView: View {
                                    onReveal: { care.reveal(item.url) })
                             .disabled(care.isBusy(item))
                             .opacity(care.isBusy(item) ? 0.6 : 1)
-                        if item.id != mine.last?.id { Divider().overlay(Theme.stroke).padding(.leading, 52) }
+                        if item.id != mine.last?.id { Divider().overlay(Theme.stroke).padding(.leading, 56) }
                     }
                     if mine.isEmpty {
                         Text("None.").font(.system(size: 13)).foregroundStyle(Theme.textSecondary).padding(14)
@@ -305,7 +368,7 @@ struct MacCareView: View {
                 SectionLabel("For all users")
                 Text("Installed for every account, and some run as the system. Changing these needs an administrator, so they're shown here to check. Uninstall the app they belong to, or open its settings.")
                     .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-                Card(padding: 6) {
+                Card(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(system) { item in
                             StartupRow(item: item, editable: false, onToggle: { _ in }, onRemove: {}, onReveal: { care.reveal(item.url) })
@@ -392,6 +455,12 @@ struct MacCareView: View {
         return celsius >= 40 ? "Warm. Charging slows down" : celsius >= 35 ? "A little warm" : "Normal"
     }
 
+    /// A small solid tile with a white symbol, the same as the Overview rows.
+    private func iconTile(_ name: String, _ color: Color) -> some View {
+        Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30).background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
     private func bigIcon(_ name: String, _ color: Color) -> some View {
         Image(systemName: name).font(.system(size: 18, weight: .semibold)).foregroundStyle(color)
             .frame(width: 42, height: 42)
@@ -405,11 +474,11 @@ struct MacCareView: View {
                 Text(title)
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(on ? Theme.onAccent : Theme.textSecondary)
+            .foregroundStyle(on ? Theme.onSelection : Theme.textSecondary)
             .padding(.horizontal, 11).padding(.vertical, 6)
-            .background(on ? Theme.mint : Theme.panelRaised, in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? Color.clear : Theme.stroke))
-            .contentShape(Capsule())
+            .background(on ? Theme.selection : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.clear : Theme.stroke))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -535,27 +604,34 @@ private struct CleanGroupCard: View {
     let items: [CareItem]
     @Bindable var care: MacCareModel
     private var showsAll: Bool { care.expandedGroups.contains(group) }
+    private var isOpen: Bool { care.openGroups.contains(group) }
 
     var body: some View {
         let total = items.reduce(0) { $0 + $1.size }
         let allOn = items.allSatisfy { care.cleanSelected.contains($0.id) }
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 12) {
-                    Button {
-                        if allOn { care.cleanSelected.subtract(items.map(\.id)) } else { care.cleanSelected.formUnion(items.map(\.id)) }
-                    } label: { Tick(on: allOn) }.buttonStyle(.plain).help(allOn ? "Untick all" : "Tick all")
-                    Image(systemName: group.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.mint).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(group.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                        Text(group.detail).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(Format.bytes(total)).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
-                        Text("\(items.count) item\(items.count == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    if allOn { care.cleanSelected.subtract(items.map(\.id)) } else { care.cleanSelected.formUnion(items.map(\.id)) }
+                } label: { Tick(on: allOn) }.buttonStyle(.plain).help(allOn ? "Untick all" : "Tick all")
+                Image(systemName: group.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30).background(group.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(group.detail).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                 }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(Format.bytes(total)).font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                    Text("\(items.count) item\(items.count == 1 ? "" : "s")").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .onTapGesture { care.openGroups.formSymmetricDifference([group]) }
+            if isOpen {
                 LazyVStack(spacing: 0) {
                     ForEach(showsAll ? items : Array(items.prefix(5))) { item in
                         CareRow(item: item, on: care.cleanSelected.contains(item.id),
@@ -563,11 +639,13 @@ private struct CleanGroupCard: View {
                                 reveal: { care.reveal(item.url) })
                     }
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 58).padding(.trailing, 16)
                 if items.count > 5 {
                     Button(showsAll ? "Show fewer" : "Show all \(items.count)") { care.expandedGroups.formSymmetricDifference([group]) }
-                        .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText).padding(.leading, 30)
+                        .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
+                        .padding(.leading, 74).padding(.vertical, 6)
                 }
+                Color.clear.frame(height: 6)
             }
         }
     }
@@ -614,14 +692,16 @@ private struct DuplicateCard: View {
     let care: MacCareModel
 
     var body: some View {
-        Card(padding: 14) {
-            VStack(alignment: .leading, spacing: 6) {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(group.files.first?.name ?? "").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(group.files.first?.name ?? "").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.textSecondary).lineLimit(1)
                     Spacer()
                     Text("\(group.files.count) copies · \(Format.bytes(group.size)) each")
                         .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
                 }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Theme.panelRaised)
                 ForEach(group.files) { file in
                     let on = selected.contains(file.id)
                     let othersKept = group.files.contains { $0.id != file.id && !selected.contains($0.id) }
@@ -631,28 +711,31 @@ private struct DuplicateCard: View {
                             on: on, enabled: on || othersKept, badge: on ? nil : "Keep",
                             toggle: { care.toggleDuplicate(file, in: group) },
                             reveal: { care.reveal(file.url) })
+                        .padding(.horizontal, 14).padding(.vertical, 2)
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 }
 
 private struct AppRow: View {
     let app: InstalledApp
+    var selected = false
     let open: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             CareIcon(path: app.url.path, size: 32, fallback: "app")
             VStack(alignment: .leading, spacing: 1) {
-                Text(app.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Text(app.version.isEmpty ? app.bundleId : "Version \(app.version)").font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                Text(app.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(selected ? Theme.onSelection : Theme.textPrimary).lineLimit(1)
+                Text(app.size.map(Format.bytes) ?? "…").font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(selected ? Theme.onSelection.opacity(0.85) : Theme.textSecondary)
             }
             Spacer()
-            Text(app.size.map(Format.bytes) ?? "…").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.textSecondary)
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(selected ? Theme.selection : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
     }
@@ -665,10 +748,6 @@ private struct AppUninstallCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button { care.choose(nil) } label: {
-                Label("All apps", systemImage: "chevron.left").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-            }
-            .buttonStyle(.plain)
             Card {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 14) {
@@ -756,7 +835,9 @@ private struct StartupRow: View {
                 if let app = item.appName, let path = item.program.range(of: app + ".app").map({ String(item.program[..<$0.upperBound]) }) {
                     CareIcon(path: path, size: 28, fallback: "app")
                 } else {
-                    Image(systemName: item.scope == .daemon ? "gearshape.2" : "gearshape").font(.system(size: 15)).foregroundStyle(Theme.textSecondary)
+                    Image(systemName: item.scope == .daemon ? "gearshape.2.fill" : "gearshape.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .background(item.scope == .daemon ? Theme.Tile.blue : Theme.Tile.gray, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
             .frame(width: 28, height: 28)
@@ -777,11 +858,25 @@ private struct StartupRow: View {
                 Toggle("", isOn: Binding(get: { !item.isOff }, set: onToggle)).labelsHidden().toggleStyle(.dyskSwitch).fixedSize()
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 14).padding(.vertical, 8)
     }
 
     private func tag(_ text: String) -> some View {
         Text(text).font(.system(size: 9.5, weight: .bold)).foregroundStyle(Theme.textSecondary)
             .padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.panelRaised, in: Capsule())
+    }
+}
+
+extension CleanGroup {
+    /// The colour that marks the group in the bar and on its card.
+    var tint: Color {
+        switch self {
+        case .caches: Theme.Tile.blue
+        case .logs: Theme.Tile.purple
+        case .developer: Theme.Tile.orange
+        case .installers: Theme.Tile.teal
+        case .oldDownloads: Theme.Tile.red
+        case .large: Theme.Tile.gray
+        }
     }
 }

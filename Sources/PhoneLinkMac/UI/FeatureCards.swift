@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Feature cards on the page of a paired device.
 struct FeatureCards: View {
-    enum Part { case transfers, settings, all }
+    enum Part { case transfers, settings, all, quick, more }
 
     @Bindable var model: AppModel
     let peer: Peer
@@ -11,11 +11,16 @@ struct FeatureCards: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if part != .settings, peer.isConnected {
+            if part == .quick {
+                quickBody
+            } else if part == .more {
+                moreBody
+            }
+            if part != .settings, part != .quick, part != .more, peer.isConnected {
                 fileCard
                 mediaCard
             }
-            if part != .transfers {
+            if part != .transfers, part != .quick, part != .more {
                 if !model.isInputTrusted { accessibilityCard }
                 if model.notificationsDenied, !peer.isComputer { notificationsCard }
                 clipboardCard
@@ -28,6 +33,89 @@ struct FeatureCards: View {
                 usbCard
             }
         }
+    }
+
+    /// The Overview's short list: the transfers going on, then the simple on/off settings in one card.
+    @ViewBuilder
+    private var quickBody: some View {
+        let mine = model.transfers.filter { $0.peerId == peer.id }
+        if !mine.isEmpty {
+            Card { VStack(alignment: .leading, spacing: 10) { ForEach(mine) { TransferRow(transfer: $0) } } }
+        }
+        if !model.isInputTrusted { accessibilityCard }
+        if model.notificationsDenied, !peer.isComputer { notificationsCard }
+        Card(padding: 0) {
+            VStack(spacing: 0) {
+                switchRow("doc.on.clipboard", Theme.Tile.blue, "Automatic clipboard",
+                          "Text copied on the Mac goes to the phone.", $model.clipboardEnabled)
+                Divider().overlay(Theme.stroke).padding(.leading, 56)
+                switchRow("number.square.fill", Theme.Tile.green, "Codes in the notch",
+                          "One-time codes from the phone show under the notch.", $model.codesEnabled)
+                if !peer.isComputer {
+                    Divider().overlay(Theme.stroke).padding(.leading, 56)
+                    switchRow("lock.fill", Theme.Tile.orange, "Lock when the phone goes away",
+                              "This Mac locks when the phone stays disconnected.",
+                              Binding(get: { model.autoLockPhone == peer.id }, set: { model.autoLockPhone = $0 ? peer.id : nil }))
+                }
+                if model.phone(peer.id).features.contains("calls") {
+                    Divider().overlay(Theme.stroke).padding(.leading, 56)
+                    switchRow("pause.circle.fill", Theme.Tile.purple, "Pause the Mac during calls",
+                              "Needs the Accessibility permission.", Bindable(Shared.callPauser).isEnabled)
+                }
+            }
+        }
+    }
+
+    /// The heavier settings in the same list style as the Overview's short list. A running session gets a Stop button.
+    @ViewBuilder
+    private var moreBody: some View {
+        let viewing = model.macScreens[peer.id] != nil
+        let listening = model.audioListeners.contains(peer.id)
+        let terminals = model.terminalCount(of: peer.id)
+        let usb = model.usb
+        Card(padding: 0) {
+            VStack(spacing: 0) {
+                switchRow("display", Theme.Tile.purple, "View this screen from the phone",
+                          viewing ? "\(peer.name) is viewing." : "Phones can see and control this Mac's screen.",
+                          $model.screenShareEnabled, stop: viewing ? { model.endMacScreen(peer.id, error: "Stopped on the Mac") } : nil)
+                Divider().overlay(Theme.stroke).padding(.leading, 56)
+                switchRow("hifispeaker.2.fill", Theme.Tile.teal, "Let phones hear this Mac",
+                          listening ? "\(peer.name) is listening." : "Phones can play this Mac's sound.",
+                          Binding(get: { model.audioShareEnabled }, set: { model.audioShareEnabled = $0 }),
+                          stop: listening ? { model.stopListening(peer.id, error: "Stopped on the Mac") } : nil)
+                Divider().overlay(Theme.stroke).padding(.leading, 56)
+                switchRow("terminal.fill", Theme.Tile.orange, "Terminal from the phone",
+                          terminals > 0 ? "\(terminals) open." : "Phones can open a shell on this Mac, with a fingerprint check.",
+                          $model.terminalEnabled, stop: terminals > 0 ? { model.endTerminals(of: peer.id) } : nil)
+                Divider().overlay(Theme.stroke).padding(.leading, 56)
+                switchRow("cable.connector", Theme.Tile.gray, "USB connection",
+                          usb.enabled ? usbStatus(usb, viaUsb: model.isUsb(peer.id)) : "Connect to the phone over a cable.",
+                          Binding(get: { usb.enabled }, set: { usb.enabled = $0 }),
+                          stop: usb.enabled && usb.adbPath == nil && !model.isUsb(peer.id) ? { usb.downloadAdb() } : nil,
+                          stopLabel: usb.downloading ? "Downloading…" : "Download tools")
+            }
+        }
+        if model.screenShareEnabled || model.audioShareEnabled {
+            screenRecordingHint("Screen Recording is off for DyskLink, so phones can't see this screen or hear this Mac. Turn on DyskLink in Privacy & Security › Screen & System Audio Recording.")
+        }
+        if peer.isConnected { mediaCard }
+        commandsCard
+    }
+
+    private func switchRow(_ icon: String, _ color: Color, _ title: String, _ detail: String, _ isOn: Binding<Bool>,
+                           stop: (() -> Void)? = nil, stopLabel: String = "Stop") -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 28, height: 28).background(color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(detail).font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if let stop { Button(stopLabel, action: stop).buttonStyle(SecondaryButtonStyle(tint: stopLabel == "Stop" ? Theme.coral : Theme.mint)) }
+            Toggle("", isOn: isOn).labelsHidden().toggleStyle(.switch).tint(Theme.mint)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
     private var fileCard: some View {
@@ -50,16 +138,30 @@ struct FeatureCards: View {
         }
     }
 
+    /// A player strip: what it controls on the left, and round previous, play or pause, and next buttons on the right.
     private var mediaCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Media controls on the phone").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: "music.note").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 28, height: 28).background(Theme.Tile.red, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Media controls").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text("Control music and video playing on the phone.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 10) {
                     ForEach(Self.mediaButtons, id: \.action) { item in
+                        let main = item.action == "play_pause"
                         Button { model.sendMedia(item.action, to: peer.id) } label: {
-                            Image(systemName: item.icon).frame(width: 22, height: 16)
+                            Image(systemName: item.icon).font(.system(size: main ? 17 : 13, weight: .bold))
+                                .foregroundStyle(main ? Theme.onSelection : Theme.textPrimary)
+                                .frame(width: main ? 44 : 34, height: main ? 44 : 34)
+                                .background(main ? Theme.selection : Theme.panelRaised, in: Circle())
+                                .overlay(Circle().strokeBorder(main ? Color.clear : Theme.stroke))
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(SecondaryButtonStyle())
+                        .buttonStyle(.plain)
                         .help(item.label)
                     }
                 }
@@ -216,7 +318,7 @@ struct FeatureCards: View {
                         }
                     }
                 }
-                Text("ADD A COMMAND").font(.system(size: 10.5, weight: .bold)).tracking(1.2).foregroundStyle(Theme.textFaint)
+                Text("Add a command").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     .padding(.top, 2)
                 if !unused.isEmpty {
                     // Tapping fills the fields, so the command can be read and changed before adding it.

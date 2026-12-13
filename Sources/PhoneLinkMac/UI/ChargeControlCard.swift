@@ -5,7 +5,7 @@ struct ChargeControlCard: View {
     @Bindable var control: ChargeControl
 
     var body: some View {
-        Card {
+        Card(padding: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 status
                 if !control.available {
@@ -20,6 +20,7 @@ struct ChargeControlCard: View {
                     Text(error).font(.system(size: 12)).foregroundStyle(Theme.coralText).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .padding(16)
         }
     }
 
@@ -158,11 +159,24 @@ struct ChargeControlCard: View {
         }
     }
 
+    /// An icon tile, the title, and the first sentence of the help under it; the whole help is on hover.
     private func label(_ icon: String, _ title: String, help: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 13)).foregroundStyle(Theme.textPrimary).frame(width: 20)
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-            HelpMark(text: help)
+        let color: Color = switch icon {
+        case "battery.25percent": Theme.Tile.green
+        case "bolt.badge.automatic": Theme.Tile.orange
+        case "paperplane": Theme.Tile.blue
+        case "flame": Theme.Tile.red
+        default: Theme.Tile.gray
+        }
+        let first = help.components(separatedBy: ". ").first ?? help
+        return HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 30, height: 30).background(color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(first.hasSuffix(".") ? first : first + ".").font(.system(size: 12)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            }
+            .help(help)
         }
     }
 

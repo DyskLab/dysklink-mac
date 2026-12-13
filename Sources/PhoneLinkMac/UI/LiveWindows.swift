@@ -28,7 +28,7 @@ enum LiveWindows {
                          isPaired: false, isConnected: true, info: nil, lastSeen: nil)
         let model = AppModel()
         let tabs: [String: PeerTab] = ["overview": .overview, "notifications": .notifications, "messages": .messages,
-                                       "contacts": .contacts, "files": .files, "screen": .screen, "off": .messages]
+                                       "contacts": .contacts, "files": .files, "screen": .screen, "camera": .camera, "off": .messages]
         switch scenario {
         case "empty":
             model.loadSnapshotState([], prompt: nil, addresses: ["192.168.1.20"])

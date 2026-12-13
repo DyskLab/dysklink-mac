@@ -42,7 +42,7 @@ struct FileHistoryView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("File history").font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                        Text("File history").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.textPrimary)
                         Text("Files sent and received with every device. The list stays on this Mac, and clearing it leaves the files alone.")
                             .font(.system(size: 13)).foregroundStyle(Theme.textSecondary)
                     }
@@ -58,11 +58,16 @@ struct FileHistoryView: View {
                             .font(.system(size: 13)).foregroundStyle(Theme.textFaint)
                     }
                 } else {
-                    Card(padding: 8) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(records) { record in
-                                row(record)
-                                if record.id != records.last?.id { Rectangle().fill(Theme.stroke).frame(height: 1) }
+                    // One card per day, newest day first.
+                    ForEach(Self.days(records), id: \.title) { day in
+                        Text(day.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                            .padding(.leading, 2).padding(.top, 4)
+                        Card(padding: 4) {
+                            LazyVStack(spacing: 0) {
+                                ForEach(day.records) { record in
+                                    row(record)
+                                    if record.id != day.records.last?.id { Rectangle().fill(Theme.stroke).frame(height: 1).padding(.leading, 54) }
+                                }
                             }
                         }
                     }
@@ -73,6 +78,23 @@ struct FileHistoryView: View {
         // Whether each file is still there is checked off the main thread when the page opens or the list changes,
         // not on every redraw.
         .task(id: model.history.map(\.id)) { await model.checkHistoryFiles() }
+    }
+
+    /// The records under "Today", "Yesterday", or the date, in the order they came.
+    private static func days(_ records: [FileRecord]) -> [(title: String, records: [FileRecord])] {
+        let calendar = Calendar.current
+        var result: [(title: String, records: [FileRecord])] = []
+        for record in records {
+            let title = calendar.isDateInToday(record.date) ? "Today"
+                : calendar.isDateInYesterday(record.date) ? "Yesterday"
+                : record.date.formatted(date: .complete, time: .omitted)
+            if let last = result.indices.last, result[last].title == title {
+                result[last].records.append(record)
+            } else {
+                result.append((title, [record]))
+            }
+        }
+        return result
     }
 
     /// How many files each tab holds, counted in one pass.
@@ -98,15 +120,18 @@ struct FileHistoryView: View {
     private func row(_ record: FileRecord) -> some View {
         let exists = record.path != nil && !model.missingHistoryFiles.contains(record.id)
         return HStack(spacing: 12) {
-            Image(systemName: record.outgoing ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                .font(.system(size: 20))
-                .foregroundStyle(record.ok ? (record.outgoing ? Theme.violet : Theme.mint) : Theme.coral)
+            Image(systemName: record.outgoing ? "arrow.up" : "arrow.down")
+                .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(record.ok ? (record.outgoing ? Theme.Tile.green : Theme.Tile.blue) : Theme.Tile.red, in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                 Text(subtitle(record)).font(.system(size: 11.5)).foregroundStyle(record.ok ? Theme.textSecondary : Theme.coralText)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            Text(record.date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
             if record.ok, exists, let url = record.url {
                 Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.plain)
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mintText)
@@ -126,8 +151,7 @@ struct FileHistoryView: View {
 
     private func subtitle(_ record: FileRecord) -> String {
         let direction = record.outgoing ? "To \(record.device)" : "From \(record.device)"
-        let when = record.date.formatted(date: .abbreviated, time: .shortened)
-        if !record.ok { return "\(direction) · \(when) · \(record.detail ?? "Failed")" }
-        return "\(direction) · \(when) · \(Format.bytes(record.size))"
+        if !record.ok { return "\(direction) · \(record.detail ?? "Failed")" }
+        return "\(direction) · \(Format.bytes(record.size))"
     }
 }

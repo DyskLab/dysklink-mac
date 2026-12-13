@@ -8,29 +8,47 @@ enum Theme {
     /// Always the dark ink, for the notch and the frame around phone video, which stay dark.
     static let ink = Color(hex: 0x090D13)
     /// The window background: the dark ink, or a soft grey in light mode.
-    static let background = Color(dark: 0x090D13, light: 0xF3F5F8)
+    static let background = Color(dark: 0x1E1E20, light: 0xF5F5F7)
     /// Text and icons on a solid mint, sky, amber, or coral fill, or on the accent gradient: the dark ink in
     /// both looks, since white on the light accents is only about 3:1.
     static let onAccent = Color(dark: 0x090D13, light: 0x090D13)
     /// The device list beside the pages.
-    static let sidebar = Color(dark: 0x090D13, darkAlpha: 0.42, light: 0xE8ECF1, lightAlpha: 0.75)
-    static let panel = Color(dark: 0x121822, light: 0xFFFFFF)
-    static let panelRaised = Color(dark: 0x1A2230, light: 0xE6EAF0)
-    static let stroke = Color(dark: 0xFFFFFF, darkAlpha: 0.08, light: 0x0B1220, lightAlpha: 0.10)
-    static let textPrimary = Color(dark: 0xF2F5F9, light: 0x111723)
-    static let textSecondary = Color(dark: 0x98A3B3, light: 0x4F5B6C)
+    static let sidebar = Color(dark: 0x262628, light: 0xE9E9EC)
+    static let panel = Color(dark: 0x2A2A2D, light: 0xFFFFFF)
+    static let panelRaised = Color(dark: 0x323236, light: 0xEDEDF0)
+    static let stroke = Color(dark: 0xFFFFFF, darkAlpha: 0.07, light: 0x000000, lightAlpha: 0.09)
+    static let textPrimary = Color(dark: 0xF5F5F7, light: 0x1D1D1F)
+    static let textSecondary = Color(dark: 0x9A9AA2, light: 0x5F5F66)
     /// Light value is 4.5:1 or more on the panel, raised panel, background, and sidebar.
-    static let textFaint = Color(dark: 0x667081, light: 0x5F6A7B)
-    static let mint = Color(dark: 0x5EF2C2, light: 0x0FA67A)
+    static let textFaint = Color(dark: 0x9A9AA1, light: 0x65656D)
+    /// The one accent of the app (system blue), for toggles, rings, badges, and icons. The name is from the
+    /// earlier green look and is kept so every view picks the new colour up.
+    static let mint = Color(dark: 0x4DA3FF, light: 0x0A7AFF)
+    /// A solid selection or primary button fill, always read with white text.
+    static let selection = Color(dark: 0x0A66E0, light: 0x0A66E0)
+    static let onSelection = Color(dark: 0xFFFFFF, light: 0xFFFFFF)
     static let sky = Color(dark: 0x4CC9F0, light: 0x1A8FC2)
     static let violet = Color(dark: 0x8B7BFF, light: 0x6A5AE0)
     static let amber = Color(dark: 0xFFC35C, light: 0xC07F00)
     static let coral = Color(dark: 0xFF6F7D, light: 0xD9434F)
 
+    /// The coloured rounded squares behind sidebar icons. White glyphs sit on them; they are decoration, so
+    /// they follow the system palette rather than the text contrast rules.
+    enum Tile {
+        static let gray = Color(dark: 0x8E8E93, light: 0x8E8E93)
+        static let green = Color(dark: 0x25A645, light: 0x2BA54A)
+        static let red = Color(dark: 0xFF453A, light: 0xFF3B30)
+        static let blue = Color(dark: 0x0A84FF, light: 0x0A7AFF)
+        static let purple = Color(dark: 0xBF5AF2, light: 0xAF52DE)
+        static let orange = Color(dark: 0xCE7D00, light: 0xD17A00)
+        static let teal = Color(dark: 0x2B9EB2, light: 0x2B9EB2)
+        static let cyan = Color(dark: 0x009AD9, light: 0x1A9AD5)
+    }
+
     // The accents above are for fills, rings, bars, icons, and large titles, where 3:1 is enough. Text uses
     // these: the same bright value on dark, and a deeper one on light that reads at 4.5:1 or more on the panel,
     // raised panel, background, and sidebar. The Android and Windows and Linux apps use the same values.
-    static let mintText = Color(dark: 0x5EF2C2, light: 0x057553)
+    static let mintText = Color(dark: 0x6AB4FF, light: 0x0A5FD0)
     static let skyText = Color(dark: 0x4CC9F0, light: 0x0B6A99)
     static let violetText = Color(dark: 0x8B7BFF, light: 0x5847D6)
     static let amberText = Color(dark: 0xFFC35C, light: 0x8A5A00)
@@ -51,18 +69,17 @@ enum Theme {
 
     /// The light values, for the contrast check in the self-test.
     enum LightValues {
-        static let background: UInt32 = 0xF3F5F8
+        static let background: UInt32 = 0xF5F5F7
         static let panel: UInt32 = 0xFFFFFF
-        static let panelRaised: UInt32 = 0xE6EAF0
-        /// The sidebar's 0xE8ECF1 at 75% over the background.
-        static let sidebar: UInt32 = 0xEBEEF3
+        static let panelRaised: UInt32 = 0xEDEDF0
+        static let sidebar: UInt32 = 0xE9E9EC
         static let text: [(String, UInt32)] = [
-            ("textPrimary", 0x111723), ("textSecondary", 0x4F5B6C), ("textFaint", 0x5F6A7B),
-            ("mintText", 0x057553), ("skyText", 0x0B6A99), ("violetText", 0x5847D6),
+            ("textPrimary", 0x1D1D1F), ("textSecondary", 0x5F5F66), ("textFaint", 0x65656D),
+            ("mintText", 0x0A5FD0), ("skyText", 0x0B6A99), ("violetText", 0x5847D6),
             ("amberText", 0x8A5A00), ("coralText", 0xB42333),
         ]
         static let fills: [(String, UInt32)] = [
-            ("mint", 0x0FA67A), ("sky", 0x1A8FC2), ("amber", 0xC07F00), ("coral", 0xD9434F),
+            ("mint", 0x0A7AFF), ("sky", 0x1A8FC2), ("amber", 0xC07F00), ("coral", 0xD9434F),
         ]
         static let onAccent: UInt32 = 0x090D13
     }
@@ -96,8 +113,8 @@ enum Theme {
     static let knobShadow = Color(dark: 0x000000, darkAlpha: 0, light: 0x0B1220, lightAlpha: 0.25)
 
     static let accentGradient = LinearGradient(
-        colors: [mint, sky, violet],
-        startPoint: .topLeading, endPoint: .bottomTrailing
+        colors: [selection, selection],
+        startPoint: .top, endPoint: .bottom
     )
 
     static func batteryColor(_ percent: Int) -> Color {
@@ -224,22 +241,11 @@ extension Color {
     }
 }
 
+/// The window colour. The earlier glows are gone: a flat surface keeps the pages quiet.
 struct AuroraBackground: View {
-    /// The glows read strongly on the soft grey of light mode, so they are fainter there.
-    private static let violetGlow = Color(dark: 0x8B7BFF, darkAlpha: 0.22, light: 0x6A5AE0, lightAlpha: 0.07)
-    private static let mintGlow = Color(dark: 0x5EF2C2, darkAlpha: 0.13, light: 0x0FA67A, lightAlpha: 0.06)
-
     var body: some View {
-        ZStack {
-            Theme.background
-            Circle().fill(Self.violetGlow).frame(width: 520, height: 520)
-                .blur(radius: 130).offset(x: 300, y: -260)
-            Circle().fill(Self.mintGlow).frame(width: 460, height: 460)
-                .blur(radius: 130).offset(x: -260, y: 280)
-        }
-        .clipped()
         // Under the title bar too, or the band holding the window buttons shows the plain window colour.
-        .ignoresSafeArea()
+        Theme.background.ignoresSafeArea()
     }
 }
 
@@ -251,8 +257,8 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.panel.opacity(0.82), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.stroke))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.stroke))
     }
 }
 
@@ -263,7 +269,6 @@ struct StatusPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
-                .shadow(color: color.opacity(0.8), radius: 4)
             Text(text).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text(color))
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
@@ -296,9 +301,9 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13.5, weight: .bold))
-            .foregroundStyle(Theme.onAccent)
-            .padding(.horizontal, 20).padding(.vertical, 11)
-            .background(Theme.accentGradient, in: Capsule())
+            .foregroundStyle(Theme.onSelection)
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(Theme.selection, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
@@ -311,9 +316,9 @@ struct SecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(Theme.text(tint))
-            .padding(.horizontal, 20).padding(.vertical, 11)
-            .background(Theme.panelRaised, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.stroke))
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.stroke))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
