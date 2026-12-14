@@ -739,6 +739,8 @@ its gallery, and its SMS, as a Mac does. Each is opened by a cap in `hello.caps`
 | `pc-files` | `fs.list`, `fs.get` (the phone answers with `fs.listing` and a file transfer) | - |
 | `pc-gamekeys` | `control` with `tdown`, `tmove`, `tup` (several fingers, see Game keys); needs `pc-screen` too | - |
 
+- Without a cap, a Windows or Linux computer may also ask for today's screen time (`usage.list`, when the phone's
+  `features` has `screentime`) and press the phone's media buttons (`media`: `play_pause`, `next`, `previous`).
 - The desktop app lists all seven (with `bin1`); `pc-contacts`, `pc-files`, and later `pc-gamekeys` came after the
   first four, and the rules below are the same for them. The phone drops these messages from a PC whose hello doesn't list the
   matching cap, and pushes `sms.new` only to Macs and to PCs with `pc-sms`, so older desktop builds (`["bin1"]` or no
@@ -937,7 +939,7 @@ or drop it. The phone shows Second display for a PC only when it's listed (alway
   taken off again; otherwise not offered, and DyskLink does no root changes. Windows (experimental, behind a switch
   off by default): the open-source Virtual Display Driver (IddCx, MikeTheTech, MIT), installed from the app with one
   administrator prompt. DyskLink writes the phone's size as the only mode in `C:\VirtualDisplayDriver\vdd_settings.xml`,
-  reloads the driver through its pipe, attaches the monitor right of the others, captures it with Robot, and detaches it
+  reloads the driver through its pipe, attaches the monitor right of the others, captures it as the PC's screen is (GDI), and detaches it
   again on stop (and at the next start if DyskLink was closed while extending). macOS is unchanged.
 
 ### JPEG frames
