@@ -20,7 +20,8 @@ a Windows or Linux computer gets once its `hello.caps` lists `pc-screen`, `pc-ca
 
 Android closes duplicate connections to the same device before sending `hello`.
 The Mac only registers a connection after receiving `hello`, and that connection then replaces the old one.
-Only the first `hello` on a connection counts; later ones are ignored.
+Only the first `hello` on a connection counts; later ones are ignored, except that a phone takes the addition or
+removal of `pc-display` from a paired computer's later `hello` (Android 1.7.1; older ones see it on the next connection).
 
 Once a device is paired, whether it's a phone or a computer, and which computer platform, comes from the platform
 saved at pairing, not from later `hello` messages. A paired device whose `hello` (with `paired: true`) claims another
